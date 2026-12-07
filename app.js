@@ -596,6 +596,9 @@ const guiControls_default = {
   meltingRate : 0.01,
   evapRate : 0.0008, // 0.0005
   displayMode : 'DISP_REAL',
+  presentation3D : false,
+  presentation3DYaw : -15,
+  presentation3DPitch : 3,
   wrapHorizontally : true,
   SmoothCam : true,
   cameraMode : 'CAM_FREE',
@@ -1107,17 +1110,17 @@ var guiSettingsLoadPreserve = false; // true while applying save/import settings
 const HOME_PRESET_STORAGE_KEY = 'weatherSandboxHomePresets_v1';
 const HOME_ULTRA_REALISTIC_DISPLAY = {
   displayMode: 'DISP_REAL',
-  exposure: 0.57,
-  saturation: 0.98,
-  contrast: 1.28,
-  bloomStrength: 0.7,
-  enableBloom: false,
+  exposure: 1.04,
+  saturation: 1.03,
+  contrast: 1.07,
+  bloomStrength: 0.72,
+  enableBloom: true,
   smoothClouds: true,
   enableRainbows: true,
   floodWaterOpacity: 0.75,
   floodVizStrength: 0.75,
-  fogHazeStrength: 0.0,
-  minShadowLight: 0.2,
+  fogHazeStrength: 0.08,
+  minShadowLight: 0.03,
   autoMinShadowLight: true,
   greenHueStartThreshold: 0.8,
   greenHueEndThreshold: 1.8,
@@ -1186,7 +1189,7 @@ var pendingHomeUltraShaderPack = false;
 
 function getHomeStartupPresetState()
 {
-  const state = { ultraRealistic: false, performanceMode: false };
+  const state = { ultraRealistic: true, performanceMode: false };
   try {
     const raw = localStorage.getItem(HOME_PRESET_STORAGE_KEY);
     if (!raw) return state;
@@ -1218,8 +1221,8 @@ function syncHomeStartupPresetButtons()
     ultraBtn.classList.toggle('active', state.ultraRealistic);
     ultraBtn.setAttribute('aria-pressed', state.ultraRealistic ? 'true' : 'false');
     ultraBtn.textContent = state.ultraRealistic
-      ? 'Ultra-realistic display: ON'
-      : 'Enable ultra-realistic display';
+      ? 'Photorealistic display: ON'
+      : 'Enable photorealistic display';
   }
   if (perfBtn) {
     perfBtn.classList.toggle('active', state.performanceMode);
@@ -1286,19 +1289,19 @@ function applyPendingHomeUltraShaderPack()
   pendingHomeUltraShaderPack = false;
   try {
     const packs = window.ShaderMenu.packs.getBuiltinPacks() || [];
-    let enhanced = null;
+    let photorealistic = null;
     for (let i = 0; i < packs.length; i++) {
-      if (packs[i] && packs[i].id === 'builtin_enhanced_v2') {
-        enhanced = packs[i];
+      if (packs[i] && packs[i].id === 'builtin_photorealistic') {
+        photorealistic = packs[i];
         break;
       }
     }
-    if (!enhanced || !enhanced.cloudsRain) return;
+    if (!photorealistic || !photorealistic.cloudsRain) return;
     const merged = window.ShaderMenu.packs.mergeCloudsRain
-      ? window.ShaderMenu.packs.mergeCloudsRain(enhanced.cloudsRain)
-      : Object.assign({}, enhanced.cloudsRain);
+      ? window.ShaderMenu.packs.mergeCloudsRain(photorealistic.cloudsRain)
+      : Object.assign({}, photorealistic.cloudsRain);
     window.__applyHomeCloudsRain(merged);
-    // Keep save-tuned appearance (exposure/contrast/etc.) over pack appearance defaults.
+    // Keep the home preset's exposure and contrast over pack appearance defaults.
     applyObjectPresetToGuiControls(HOME_ULTRA_REALISTIC_DISPLAY);
     const homeState = getHomeStartupPresetState();
     if (homeState.performanceMode)
@@ -1306,7 +1309,7 @@ function applyPendingHomeUltraShaderPack()
     if (typeof uploadAppearanceUniforms === 'function')
       uploadAppearanceUniforms();
   } catch (e) {
-    console.warn('Home ultra-realistic shader pack failed', e);
+    console.warn('Home photorealistic shader pack failed', e);
   }
 }
 
@@ -12777,7 +12780,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       guiControls.latitude = startLatitude;
     }
 
-    // Home-screen toggles: ultra-realistic display / performance mode
+    // Home-screen toggles: photorealistic display / performance mode
     applyHomeScreenStartupPresets();
 
   } else {
@@ -13996,6 +13999,20 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       })
       .name('Camera Mode')
       .listen();
+    const presentation3DController = displayCamera.add(guiControls, 'presentation3D')
+      .name('3D presentation view')
+      .listen();
+    displayCamera.add(guiControls, 'presentation3DYaw', -28, 28, 1)
+      .name('3D orbit yaw');
+    displayCamera.add(guiControls, 'presentation3DPitch', -12, 12, 1)
+      .name('3D orbit pitch');
+    const weather3DExitButton = document.getElementById('weather3DExit');
+    if (weather3DExitButton) {
+      weather3DExitButton.onclick = function() {
+        guiControls.presentation3D = false;
+        presentation3DController.updateDisplay();
+      };
+    }
     displayCamera.add(guiControls, 'camSpeed', 0.001, 0.050, 0.001).name('Camera Pan Speed');
     displayCamera.add(guiControls, 'wrapHorizontally')
       .onChange(function() {
@@ -19864,6 +19881,20 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   sim_aspect = sim_res_x / sim_res_y;
 
   var canvas_aspect;
+  let weather3DSceneTexture = null;
+  let weather3DSnapshotWidth = 0;
+  let weather3DSnapshotHeight = 0;
+  let weather3DModeApplied = null;
+
+  function resizeWeather3DSceneTexture()
+  {
+    if (!weather3DSceneTexture) return;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, weather3DSceneTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, canvas.width, canvas.height, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
+    weather3DSnapshotWidth = canvas.width;
+    weather3DSnapshotHeight = canvas.height;
+  }
 
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
@@ -19878,6 +19909,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
     canvas_aspect = canvas.width / canvas.height;
+    resizeWeather3DSceneTexture();
 
     soundingGraph.resizeCanvas();
 
@@ -20554,6 +20586,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   });
 
   window.addEventListener('wheel', function(event) {
+    if (guiControls.presentation3D) return;
     var delta = 0.1;
     if (event.deltaY > 0)
       delta *= -1;
@@ -21558,6 +21591,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
           
           // Update canvas aspect ratio
           canvas_aspect = canvas.width / canvas.height;
+          resizeWeather3DSceneTexture();
           
           // Recreate framebuffers at new resolution
           hdrRenderScaleState = 1.0;
@@ -21585,6 +21619,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       canvas.width = width;
       canvas.height = height;
       canvas_aspect = canvas.width / canvas.height;
+      resizeWeather3DSceneTexture();
       hdrRenderScaleState = 1.0;
       createBloomFBOs();
       createHdrFBO();
@@ -21875,6 +21910,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     postCustomSrc ? { sourceOverride : postCustomSrc } : undefined);
   const isolateBrightPartsShader = await loadShader('isolateBrightPartsShader.frag');
   const bloomBlurShader = await loadShader('bloomBlurShader.frag');
+  const weather3DPresentationVertexShader = await loadShader('weather3DPresentation.vert');
+  const weather3DPresentationFragmentShader = await loadShader('weather3DPresentation.frag');
 
   // Link GPU programs — realistic display is linked last (largest shader; linking it with
   // every other compiled shader still resident can freeze or crash the browser at ~99%).
@@ -21989,6 +22026,157 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   postProc_saturation_loc = gl.getUniformLocation(postProcessingProgram, 'saturation');
   postProc_contrast_loc = gl.getUniformLocation(postProcessingProgram, 'contrast');
   postProc_bloomStrength_loc = gl.getUniformLocation(postProcessingProgram, 'bloomStrength');
+  const weather3DPresentationProgram = createProgram(
+    weather3DPresentationVertexShader,
+    weather3DPresentationFragmentShader
+  );
+  gl.deleteShader(weather3DPresentationVertexShader);
+  const weather3DPresentationVao = gl.createVertexArray();
+  const weather3DPresentationBuffer = gl.createBuffer();
+  const weather3DPositionLocation = gl.getAttribLocation(weather3DPresentationProgram, 'position');
+  const weather3DTexCoordLocation = gl.getAttribLocation(weather3DPresentationProgram, 'texCoord');
+  const weather3DSceneKindLocation = gl.getUniformLocation(weather3DPresentationProgram, 'sceneKind');
+  const weather3DAspectLocation = gl.getUniformLocation(weather3DPresentationProgram, 'aspectRatio');
+  const weather3DYawLocation = gl.getUniformLocation(weather3DPresentationProgram, 'yaw');
+  const weather3DPitchLocation = gl.getUniformLocation(weather3DPresentationProgram, 'pitch');
+  const weather3DSceneTextureLocation = gl.getUniformLocation(weather3DPresentationProgram, 'sceneTexture');
+  gl.bindVertexArray(weather3DPresentationVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, weather3DPresentationBuffer);
+  gl.enableVertexAttribArray(weather3DPositionLocation);
+  gl.vertexAttribPointer(weather3DPositionLocation, 3, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 0);
+  gl.enableVertexAttribArray(weather3DTexCoordLocation);
+  gl.vertexAttribPointer(
+    weather3DTexCoordLocation,
+    2,
+    gl.FLOAT,
+    false,
+    5 * Float32Array.BYTES_PER_ELEMENT,
+    3 * Float32Array.BYTES_PER_ELEMENT
+  );
+  gl.bindVertexArray(null);
+
+  function appendWeather3DQuad(vertices, a, b, c, d)
+  {
+    const points = [ a, b, c, a, c, d ];
+    const uvs = [ [ 0, 0 ], [ 1, 0 ], [ 1, 1 ], [ 0, 0 ], [ 1, 1 ], [ 0, 1 ] ];
+    for (let i = 0; i < points.length; i++)
+      vertices.push(points[i][0], points[i][1], points[i][2], uvs[i][0], uvs[i][1]);
+  }
+
+  function createWeather3DMesh(vertices)
+  {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    return { buffer: buffer, count: vertices.length / 5 };
+  }
+
+  const weather3DBackgroundVertices = [];
+  appendWeather3DQuad(weather3DBackgroundVertices, [ -1, -1, 0 ], [ 1, -1, 0 ], [ 1, 1, 0 ], [ -1, 1, 0 ]);
+  const weather3DFloorVertices = [];
+  appendWeather3DQuad(weather3DFloorVertices,
+    [ -2.2, -1.04, 0.7 ], [ 2.2, -1.04, 0.7 ],
+    [ 2.2, -1.04, -1.8 ], [ -2.2, -1.04, -1.8 ]);
+  const weather3DPanelVertices = [];
+  const panelFrontZ = 0.10;
+  const panelBackZ = -0.12;
+  const panelW = 1.66;
+  const panelH = 0.94;
+  appendWeather3DQuad(weather3DPanelVertices,
+    [ -panelW, -panelH, panelFrontZ ], [ panelW, -panelH, panelFrontZ ],
+    [ panelW, panelH, panelFrontZ ], [ -panelW, panelH, panelFrontZ ]);
+  appendWeather3DQuad(weather3DPanelVertices,
+    [ panelW, -panelH, panelBackZ ], [ -panelW, -panelH, panelBackZ ],
+    [ -panelW, panelH, panelBackZ ], [ panelW, panelH, panelBackZ ]);
+  appendWeather3DQuad(weather3DPanelVertices,
+    [ -panelW, -panelH, panelBackZ ], [ -panelW, -panelH, panelFrontZ ],
+    [ -panelW, panelH, panelFrontZ ], [ -panelW, panelH, panelBackZ ]);
+  appendWeather3DQuad(weather3DPanelVertices,
+    [ panelW, -panelH, panelFrontZ ], [ panelW, -panelH, panelBackZ ],
+    [ panelW, panelH, panelBackZ ], [ panelW, panelH, panelFrontZ ]);
+  appendWeather3DQuad(weather3DPanelVertices,
+    [ -panelW, panelH, panelFrontZ ], [ panelW, panelH, panelFrontZ ],
+    [ panelW, panelH, panelBackZ ], [ -panelW, panelH, panelBackZ ]);
+  appendWeather3DQuad(weather3DPanelVertices,
+    [ -panelW, -panelH, panelBackZ ], [ panelW, -panelH, panelBackZ ],
+    [ panelW, -panelH, panelFrontZ ], [ -panelW, -panelH, panelFrontZ ]);
+  const weather3DScreenVertices = [];
+  const screenW = 1.59;
+  const screenH = 0.875;
+  appendWeather3DQuad(weather3DScreenVertices,
+    [ -screenW, -screenH, 0.115 ], [ screenW, -screenH, 0.115 ],
+    [ screenW, screenH, 0.115 ], [ -screenW, screenH, 0.115 ]);
+  const weather3DMeshes = {
+    background: createWeather3DMesh(weather3DBackgroundVertices),
+    floor: createWeather3DMesh(weather3DFloorVertices),
+    panel: createWeather3DMesh(weather3DPanelVertices),
+    screen: createWeather3DMesh(weather3DScreenVertices),
+  };
+  weather3DSceneTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, weather3DSceneTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  resizeWeather3DSceneTexture();
+
+  function drawWeather3DMesh(mesh, sceneKind, yaw, pitch)
+  {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    gl.vertexAttribPointer(weather3DPositionLocation, 3, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 0);
+    gl.vertexAttribPointer(
+      weather3DTexCoordLocation,
+      2,
+      gl.FLOAT,
+      false,
+      5 * Float32Array.BYTES_PER_ELEMENT,
+      3 * Float32Array.BYTES_PER_ELEMENT
+    );
+    gl.uniform1i(weather3DSceneKindLocation, sceneKind);
+    gl.uniform1f(weather3DYawLocation, yaw);
+    gl.uniform1f(weather3DPitchLocation, pitch);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
+  function renderWeather3DPresentation()
+  {
+    if (!weather3DSceneTexture) return;
+    if (weather3DSnapshotWidth !== canvas.width || weather3DSnapshotHeight !== canvas.height)
+      resizeWeather3DSceneTexture();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, weather3DSceneTexture);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, canvas.width, canvas.height);
+
+    const yaw = (guiControls.presentation3DYaw || 0) * Math.PI / 180;
+    const pitch = (guiControls.presentation3DPitch || 0) * Math.PI / 180;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0.018, 0.035, 0.065, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(weather3DPresentationProgram);
+    gl.bindVertexArray(weather3DPresentationVao);
+    gl.uniform1f(weather3DAspectLocation, canvas.width / Math.max(canvas.height, 1));
+    gl.uniform1i(weather3DSceneTextureLocation, 0);
+    drawWeather3DMesh(weather3DMeshes.background, 0, 0, 0);
+    drawWeather3DMesh(weather3DMeshes.floor, 3, 0, 0);
+    drawWeather3DMesh(weather3DMeshes.panel, 2, yaw, pitch);
+    drawWeather3DMesh(weather3DMeshes.screen, 1, yaw, pitch);
+    gl.bindVertexArray(fluidVao);
+  }
+
+  function syncWeather3DPresentationState()
+  {
+    const enabled = guiControls.presentation3D === true;
+    if (weather3DModeApplied === enabled) return;
+    weather3DModeApplied = enabled;
+    document.body.classList.toggle('weather-3d-presentation', enabled);
+    canvas.style.pointerEvents = enabled ? 'none' : 'auto';
+    const status = document.getElementById('weather3DStatus');
+    if (status) status.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+  }
+
   const isolateBrightPartsProgram = createProgram(postProcessingVertexShader, isolateBrightPartsShader);
   const bloomBlurProgram = createProgram(postProcessingVertexShader, bloomBlurShader);
 
@@ -26313,7 +26501,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       },
     });
 
-    // Home ultra-realistic: apply Enhanced V2 cloudsRain once Shader Menu deps exist.
+    // Apply the home photorealistic look once Shader Menu dependencies exist.
     window.__applyHomeCloudsRain = function(obj) {
       const patched = Object.assign({}, cloudsRainSettings, obj || {});
       if (window.ShaderMenu && window.ShaderMenu.packs)
@@ -34252,6 +34440,10 @@ drawNukeOverlay();
         }
       }
     }
+
+    syncWeather3DPresentationState();
+    if (guiControls.presentation3D)
+      renderWeather3DPresentation();
 
     updateFrameTimeStats(performance.now() - frameDrawStart);
 

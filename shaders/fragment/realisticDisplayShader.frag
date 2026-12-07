@@ -222,6 +222,13 @@ float floodSheetOpacity(float depth)
   return clamp(a, 0.0, 1.0) * depthFade;
 }
 
+vec3 cloudShadowChroma()
+{
+  vec3 tint = max(cloudDarkTint, vec3(1e-4));
+  float lum = max(dot(tint, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+  return mix(vec3(1.0), tint / lum, 0.78);
+}
+
 vec3 floodWaterColor()
 {
   // Readable water blue under lit/shadowed mixes
@@ -957,11 +964,7 @@ vec4 computeCloudSmokeColor(float cloudwater, float precip, float dustAmt, float
   float densScale = max(cloudDensityScale, 0.01);
   float soft = clamp(cloudSoftness, 0.15, 2.5);
 
-  // Blue tint from #14243e chroma applied across the whole brightness range (not one navy stop).
-  const vec3 deepCloudNavySat = vec3(0.078431, 0.141176, 0.243137); // #14243e
-  float deepLum = max(dot(deepCloudNavySat, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
-  vec3 navyChroma = deepCloudNavySat / deepLum; // unit-luminance blue direction
-  navyChroma = mix(vec3(1.0), navyChroma, 0.78); // keep readable blue without oversat
+  vec3 shadowChroma = cloudShadowChroma();
 
   float densBright = 1.0 / (cloudwater * 0.005 + 1.0);
   vec3 precipTint = mix(snowShaftTint, rainShaftTint, clamp(rainSnowFactor, 0.0, 1.0));
@@ -993,21 +996,23 @@ vec4 computeCloudSmokeColor(float cloudwater, float precip, float dustAmt, float
   float densDark = clamp(1.0 - densBright, 0.0, 1.0);
   densDark = smoothstep(0.35, 0.92, densDark); // only denser cloudwater counts
   float unlit = 1.0 - smoothstep(0.06, 0.70, lit);
-  float denseShadow = densDark * thickCloudMask * mix(0.25, 1.0, unlit);
+  float denseShadow = densDark * thickCloudMask * mix(0.25, 1.0, unlit)
+    * clamp(cloudShadowStrength, 0.0, 1.5);
   float darkAmt = pow(clamp(denseShadow, 0.0, 1.0), 1.15);
 
-  // Greyscale brightness ramp (white → black), then blue-tint at every level.
-  float cloudLum = mix(1.0, 0.0, smoothstep(0.0, 1.0, darkAmt));
+  // Keep the shadow floor photographic while preserving depth in dense cloud.
+  float shadowFloor = clamp(dot(cloudDarkTint, vec3(0.2126, 0.7152, 0.0722)), 0.06, 0.42);
+  float cloudLum = mix(1.0, shadowFloor, smoothstep(0.0, 1.0, darkAmt));
   cloudLum = mix(cloudLum, cloudLum * densBright, 0.25); // thin wisps stay brighter
   vec3 greyRamp = cloudBrightTint * cloudLum;
-  vec3 blueRamp = navyChroma * cloudLum; // same brightness, blue cast throughout
-  // Stronger blue in shadows, still present on lit/mid tones
+  vec3 blueRamp = shadowChroma * cloudLum;
+  // Let each look pack set the cloud-shadow hue rather than hard-coding navy.
   float blueAmt = mix(0.22, 0.82, darkAmt) * mix(0.35, 1.0, thickCloudMask);
   vec3 cloudCol = mix(greyRamp, blueRamp, blueAmt);
   float bodyForce = smoothstep(0.40, 0.88, densDark) * thickCloudMask;
   vec3 greyWisp = cloudBrightTint * mix(densBright, 0.55 + densBright * 0.45, unlit * 0.35);
   // Wisps also get a light cool cast
-  greyWisp = mix(greyWisp, greyWisp * navyChroma, 0.18);
+  greyWisp = mix(greyWisp, greyWisp * shadowChroma, 0.18);
   cloudCol = mix(greyWisp, cloudCol, bodyForce);
 
   // Precip shafts — same full-range blue tint, brighter than cloud body
@@ -1016,7 +1021,7 @@ vec4 computeCloudSmokeColor(float cloudwater, float precip, float dustAmt, float
   shaftDark = pow(shaftDark, 1.12);
   float shaftLum = mix(0.92, 0.12, smoothstep(0.0, 1.0, shaftDark)); // brighter floor than clouds
   vec3 shaftGrey = mix(precipTint, vec3(shaftLum), 0.65);
-  vec3 shaftBlue = navyChroma * shaftLum;
+  vec3 shaftBlue = shadowChroma * shaftLum;
   float shaftBlueAmt = mix(0.28, 0.75, shaftDark);
   vec3 shaftCol = mix(shaftGrey, shaftBlue, shaftBlueAmt);
   shaftCol = mix(shaftCol, precipTint, clamp(lit, 0.0, 1.0) * 0.45 * (1.0 - shaftAmt));
@@ -2180,16 +2185,12 @@ void main()
   // Additive bolts only — never replace lit cloud/dust colour with flash.
   vec3 finalColor = litBase + safeEmitted;
 
-  // Cool blue cast across the whole cloud luminance range (not only mid-shadows).
-  // Kill navy while shafts are lightning-bleached so the flash stays white.
+  // Apply the selected cloud-shadow hue across the cloud body, but keep lightning white.
   if (!belowTerrain && texCoord.y > 0.0 && texCoord.y <= 1.0 && lightningShaftFlash < 0.08) {
-    const vec3 deepCloudNavySat = vec3(0.078431, 0.141176, 0.243137);
-    float deepLum = max(dot(deepCloudNavySat, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
-    vec3 navyChroma = mix(vec3(1.0), deepCloudNavySat / deepLum, 0.78);
     float lum = max(dot(finalColor, vec3(0.2126, 0.7152, 0.0722)), 0.0);
     float bodyAmt = smoothstep(0.20, 0.70, opacity);
     float blueAmt = mix(0.18, 0.55, bodyAmt) * (0.45 + 0.55 * (1.0 - smoothstep(0.15, 0.55, lightIntensity)));
-    vec3 tinted = navyChroma * lum;
+    vec3 tinted = cloudShadowChroma() * lum;
     finalColor = mix(finalColor, tinted, clamp(blueAmt, 0.0, 0.65));
   }
 

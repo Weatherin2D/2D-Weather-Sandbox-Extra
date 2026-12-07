@@ -323,6 +323,56 @@
             display: none;
         }
 
+        body.weather-3d-presentation #mainCanvas {
+            pointer-events: none;
+            cursor: default;
+        }
+
+        body.weather-3d-presentation canvas:not(#mainCanvas) {
+            display: none !important;
+        }
+
+        #weather3DStatus {
+            position: fixed;
+            right: 24px;
+            bottom: 24px;
+            z-index: 12000;
+            display: none;
+            align-items: center;
+            gap: 14px;
+            padding: 10px 12px 10px 16px;
+            border: 1px solid rgba(164, 221, 231, 0.3);
+            border-radius: 999px;
+            background: rgba(5, 15, 23, 0.86);
+            color: #e7f2f4;
+            font: 600 12px/1.2 'Segoe UI', Arial, sans-serif;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+            backdrop-filter: blur(14px);
+        }
+
+        body.weather-3d-presentation #weather3DStatus {
+            display: flex;
+        }
+
+        #weather3DExit {
+            padding: 8px 12px;
+            border: 1px solid rgba(164, 221, 231, 0.24);
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.08);
+            color: #fff;
+            font: 600 12px/1.2 'Segoe UI', Arial, sans-serif;
+            cursor: pointer;
+        }
+
+        #weather3DExit:hover,
+        #weather3DExit:focus-visible {
+            border-color: rgba(164, 221, 231, 0.7);
+            background: rgba(164, 221, 231, 0.16);
+            outline: none;
+        }
+
         #graphCanvas {
             position: fixed;
             top: 0;
@@ -1580,9 +1630,9 @@
             </table>
             <input type="button" id="mpCreateSimBtn" value="Create New Simulation" onclick="loadData()" />
             <div id="homeStartupPresets" class="home-startup-presets">
-                <button type="button" id="homeUltraRealisticBtn" class="home-preset-btn" aria-pressed="false">Enable ultra-realistic display</button>
+                <button type="button" id="homeUltraRealisticBtn" class="home-preset-btn" aria-pressed="true">Photorealistic display: ON</button>
                 <button type="button" id="homePerformanceModeBtn" class="home-preset-btn" aria-pressed="false">Enable performance mode</button>
-                <p class="home-preset-hint">Optional starting presets for new sims (from your reference save). Both can be on at once.</p>
+                <p class="home-preset-hint">Start with soft, dimensional cloud lighting and natural color. You can turn this look off or adjust it any time.</p>
             </div>
             <p id="mpPeerWaitHint" style="display:none; color:#a8dadc; margin-top:8px;">Joined as peer — waiting for host simulation…</p>
             <div class="intro-hints-option">
@@ -1972,6 +2022,10 @@
         Your browser does not support HTML5, you must be using a really old browser!
     </canvas>
     <canvas id="mpCursorOverlay" style="position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none;"></canvas>
+    <div id="weather3DStatus" aria-hidden="true">
+        <span>3D weather slice · live 2D simulation</span>
+        <button type="button" id="weather3DExit">Return to 2D</button>
+    </div>
     <script>
         const MENU_BG_SOURCE_COUNT = 10;
         const MENU_BG_SLIDE_MS = 12000;

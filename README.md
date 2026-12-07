@@ -20,6 +20,7 @@ This project aims to produce a semirealistic two-dimensional, realtime, interact
 - **Meteogram** — time-height panel from weather stations (double-click a station)
 - **Replay & forecast** — record keyframes, scrub playback, free-run forecast then restore IC
 - **Shader Menu** — look packs, cloud/rain controls, custom sky textures
+- **Photorealistic display** — natural cloud-shadow color, softer highlights and atmospheric depth; enabled for new simulations
 - **Flood / storm-surge viz** — standing water depth and `DISP_FLOOD`; natural flooding is driven by rain *frequency* (persistent rain), not one-off totals
 - **Optional soil moisture cap** — soil moisture is unlimited by default; set Max Soil Moisture above 0 to cap it
 - **Physical air pressure** — the solver's pressure field converted to real hPa on a hydrostatic reference column; monochrome Air Pressure (hPa) view with labeled isobars, anomaly isobars and H/L centers; the same pressure drives the skew-T pressure axis, CAPE, sounding exports and weather stations (local and MSLP)

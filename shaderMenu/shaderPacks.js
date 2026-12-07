@@ -162,6 +162,40 @@
       },
     });
 
+    const photorealistic = makePack({
+      id: 'builtin_photorealistic',
+      name: 'Photorealistic',
+      builtin: true,
+      appearance: {
+        exposure: 1.04,
+        saturation: 1.03,
+        contrast: 1.07,
+        bloomStrength: 0.72,
+        enableRainbows: true,
+        smoothClouds: true,
+        floodWaterOpacity: 0.75,
+        fogHazeStrength: 0.08,
+        minShadowLight: 0.03,
+      },
+      cloudsRain: {
+        cloudBrightTint: [1.0, 0.99, 0.96],
+        cloudDarkTint: [0.28, 0.34, 0.44],
+        rainShaftTint: [0.62, 0.70, 0.80],
+        snowShaftTint: [0.92, 0.96, 1.0],
+        cloudLightResponse: 1.05,
+        cloudShadowStrength: 0.62,
+        shaftBacklight: 0.22,
+        cloudDensityScale: 1.05,
+        cloudOpacityMult: 0.96,
+        rainOpacityMult: 1.15,
+        cloudSoftness: 1.08,
+        cloudVisualSoften: 0.9,
+        shaftSpecular: 0.18,
+        skyReflectAmount: 0.12,
+        shadowSunTint: 1.0,
+      },
+    });
+
     const vanilla = makePack({
       id: 'builtin_vanilla',
       name: 'Vanilla',
@@ -506,7 +540,7 @@
     });
 
     return [
-      enhancedV2, vanilla, cinematic, stormy, goldenHour,
+      photorealistic, enhancedV2, vanilla, cinematic, stormy, goldenHour,
       supercell, arctic, monsoon, noir, dustStorm, softMist, neonNight,
     ];
   }
