@@ -13111,7 +13111,9 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.useProgram(advectionProgram);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'evapHeat'), guiControls.evapHeat);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'meltingHeat'), guiControls.meltingHeat);
+    gl.useProgram(boundaryProgram);
     gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'meltingHeat'), guiControls.meltingHeat);
+    gl.useProgram(advectionProgram);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'condensationRate'), guiControls.condensationRate);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'cloudEvaporationRate'),
       guiControls.cloudEvaporationRate != null ? guiControls.cloudEvaporationRate : 0.08);
@@ -23617,11 +23619,16 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     offC.width = img.width; offC.height = img.height;
     const ctx2d = offC.getContext('2d');
     ctx2d.drawImage(img, 0, 0);
+    const colorScalePixels = ctx2d.getImageData(0, 0, img.width, img.height).data;
     function readCol(col, n) {
       const arr = [];
       for (let i = 0; i < n; i++) {
-        const px = ctx2d.getImageData(col, i, 1, 1).data;
-        arr.push([px[0], px[1], px[2]]);
+        const pixelOffset = (i * img.width + col) * 4;
+        arr.push([
+          colorScalePixels[pixelOffset],
+          colorScalePixels[pixelOffset + 1],
+          colorScalePixels[pixelOffset + 2],
+        ]);
       }
       return arr;
     }
