@@ -20,6 +20,7 @@ uniform sampler2D ambientLightTex;
 uniform sampler2D sunColumnTex;
 
 uniform float minShadowLight;
+uniform float skyExposure;
 uniform int autoMinShadowLight;
 uniform float starVisibility;
 uniform float starLightEmitStrength;
@@ -621,5 +622,5 @@ void main()
   if (warmLum > warmCap)
     finalColor *= warmCap / warmLum;
 
-  fragmentColor = vec4(finalColor, 1.0);
+  fragmentColor = vec4(finalColor * skyExposure, 1.0);
 }

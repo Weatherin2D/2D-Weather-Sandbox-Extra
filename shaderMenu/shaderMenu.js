@@ -516,6 +516,8 @@
 
     addSlider(sectionEl, 'Exposure', '', function() { return guiC().exposure; },
       function(v) { guiC().exposure = v; commit(); }, 0.25, 5, 0.01, syncArr);
+    addSlider(sectionEl, 'Sky exposure', 'Adjusts only the sky background', function() { return guiC().skyExposure; },
+      function(v) { guiC().skyExposure = v; commit(); }, 0.25, 5, 0.01, syncArr);
     addSlider(sectionEl, 'Saturation', '', function() { return guiC().saturation; },
       function(v) { guiC().saturation = v; commit(); }, 0, 3, 0.01, syncArr);
     addSlider(sectionEl, 'Contrast', '', function() { return guiC().contrast; },

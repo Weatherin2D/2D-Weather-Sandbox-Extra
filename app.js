@@ -604,6 +604,7 @@ const guiControls_default = {
   cameraMode : 'CAM_FREE',
   camSpeed : 0.01,
   exposure : 1.0,
+  skyExposure : 1.0,
   saturation : 1.15,
   contrast : 1.1,
   bloomStrength : 0.99,
@@ -21942,7 +21943,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
   // load shaders
-  const SHADER_ASSET_VERSION = 98; // bump to bust CDN/browser cache after shader edits
+  const SHADER_ASSET_VERSION = 100; // bump to bust CDN/browser cache after shader edits
 
   var commonSource = await loadSourceFile('shaders/common.glsl');
   var commonDisplaySource = await loadSourceFile('shaders/commonDisplay.glsl');
@@ -23496,6 +23497,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     if (uloc_sky_autoMinShadowLight) gl.uniform1i(uloc_sky_autoMinShadowLight, guiControls.autoMinShadowLight ? 1 : 0);
     if (uloc_sky_timeOfDay) gl.uniform1f(uloc_sky_timeOfDay, guiControls.timeOfDay);
     if (uloc_sky_month) gl.uniform1f(uloc_sky_month, guiControls.month);
+    if (uloc_sky_exposure) gl.uniform1f(uloc_sky_exposure, guiControls.skyExposure);
   }
 
   loadSkySettings();
@@ -26488,6 +26490,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       }
       if (skyBackgroundDisplayProgram) {
         gl.useProgram(skyBackgroundDisplayProgram);
+        gl.uniform1f(gl.getUniformLocation(skyBackgroundDisplayProgram, 'skyExposure'), guiControls.skyExposure);
         gl.uniform1f(gl.getUniformLocation(skyBackgroundDisplayProgram, 'minShadowLight'), guiControls.minShadowLight);
         gl.uniform1i(gl.getUniformLocation(skyBackgroundDisplayProgram, 'autoMinShadowLight'), guiControls.autoMinShadowLight ? 1 : 0);
       }
@@ -26978,6 +26981,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const uloc_realistic_minShadowLight  = gl.getUniformLocation(realisticDisplayProgram,     'minShadowLight');
   const uloc_realistic_autoMinShadowLight = gl.getUniformLocation(realisticDisplayProgram,  'autoMinShadowLight');
   const uloc_sky_minShadowLight        = gl.getUniformLocation(skyBackgroundDisplayProgram, 'minShadowLight');
+  const uloc_sky_exposure              = gl.getUniformLocation(skyBackgroundDisplayProgram, 'skyExposure');
   const uloc_sky_autoMinShadowLight    = gl.getUniformLocation(skyBackgroundDisplayProgram, 'autoMinShadowLight');
   const uloc_sky_sunAngle              = gl.getUniformLocation(skyBackgroundDisplayProgram, 'sunAngle');
   const uloc_sky_sunColumnTex          = gl.getUniformLocation(skyBackgroundDisplayProgram, 'sunColumnTex');
