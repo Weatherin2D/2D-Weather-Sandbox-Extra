@@ -77,14 +77,65 @@
     return output;
   }
 
-  function resampleTerrainHeight(data, sourceWidth, targetWidth, sourceHeight, targetHeight) {
+  function resampleTerrainHeight(data, sourceWidth, targetWidth, sourceResolutionY,
+      targetResolutionY, sourceSimulationHeight, targetSimulationHeight) {
+    if (!Number.isFinite(sourceSimulationHeight) || sourceSimulationHeight <= 0
+        || !Number.isFinite(targetSimulationHeight) || targetSimulationHeight <= 0)
+      throw new RangeError('Simulation heights must be positive finite values');
     var heights = resampleGrid(data, sourceWidth, 1, targetWidth, 1, 1);
-    if (sourceHeight !== targetHeight) {
-      var verticalScale = targetHeight / sourceHeight;
-      for (var i = 0; i < heights.length; i++)
-        heights[i] *= verticalScale;
-    }
+    var sourceCellHeight = sourceSimulationHeight / sourceResolutionY;
+    var targetCellHeight = targetSimulationHeight / targetResolutionY;
+    var verticalScale = sourceCellHeight / targetCellHeight;
+    for (var i = 0; i < heights.length; i++)
+      heights[i] *= verticalScale;
     return heights;
+  }
+
+  function resampleTerrainWalls(data, sourceWidth, sourceResolutionY, targetWidth,
+      targetResolutionY, sourceSimulationHeight, targetSimulationHeight) {
+    if (!ArrayBuffer.isView(data) || data instanceof DataView)
+      throw new TypeError('Terrain wall data must be a typed array');
+    [sourceWidth, sourceResolutionY, targetWidth, targetResolutionY].forEach(function (value) {
+      if (!Number.isInteger(value) || value <= 0)
+        throw new RangeError('Grid dimensions must be positive integers');
+    });
+    if (!Number.isFinite(sourceSimulationHeight) || sourceSimulationHeight <= 0
+        || !Number.isFinite(targetSimulationHeight) || targetSimulationHeight <= 0)
+      throw new RangeError('Simulation heights must be positive finite values');
+    if (data.length !== sourceWidth * sourceResolutionY * 4)
+      throw new RangeError('Terrain wall data length does not match its dimensions');
+
+    var output = new data.constructor(targetWidth * targetResolutionY * 4);
+    var sourceCellHeight = sourceSimulationHeight / sourceResolutionY;
+    var targetCellHeight = targetSimulationHeight / targetResolutionY;
+    var verticalScale = sourceCellHeight / targetCellHeight;
+    var emptyAir = [0, 255, 100, 0];
+
+    for (var y = 0; y < targetResolutionY; y++) {
+      var altitude = (y + 0.5) * targetCellHeight;
+      var sourceY = Math.round(altitude / sourceCellHeight - 0.5);
+      for (var x = 0; x < targetWidth; x++) {
+        var outOffset = (y * targetWidth + x) * 4;
+        if (altitude >= sourceSimulationHeight) {
+          for (var airChannel = 0; airChannel < 4; airChannel++)
+            output[outOffset + airChannel] = emptyAir[airChannel];
+          continue;
+        }
+
+        var sourceX = Math.max(0, Math.min(sourceWidth - 1,
+          Math.round((x + 0.5) * sourceWidth / targetWidth - 0.5)));
+        sourceY = Math.max(0, Math.min(sourceResolutionY - 1, sourceY));
+        var sourceOffset = (sourceY * sourceWidth + sourceX) * 4;
+        output[outOffset] = data[sourceOffset];
+        output[outOffset + 1] = data[sourceOffset + 1];
+        var verticalDistance = data[sourceOffset + 2];
+        output[outOffset + 2] = verticalDistance === 100 || verticalDistance === -100
+          ? verticalDistance
+          : Math.max(-127, Math.min(127, Math.round(verticalDistance * verticalScale)));
+        output[outOffset + 3] = data[sourceOffset + 3];
+      }
+    }
+    return output;
   }
 
   var NS = global.WeatherSandbox || (global.WeatherSandbox = {});
@@ -93,5 +144,6 @@
     downloadBlob: downloadBlob,
     resampleGrid: resampleGrid,
     resampleTerrainHeight: resampleTerrainHeight,
+    resampleTerrainWalls: resampleTerrainWalls,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

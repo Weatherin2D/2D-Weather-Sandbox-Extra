@@ -314,6 +314,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 var canvas;
 var gl;
+var glContextLost = false;
 
 var clockEl;
 
@@ -10298,20 +10299,30 @@ window.loadData = async function()
         if (activeSaveResize) {
           const resize = activeSaveResize;
           const saveLoad = window.WeatherSandbox && window.WeatherSandbox.saveLoad;
-          if (!saveLoad || !saveLoad.resampleGrid || !saveLoad.resampleTerrainHeight)
+          if (!saveLoad || !saveLoad.resampleGrid || !saveLoad.resampleTerrainHeight
+              || !saveLoad.resampleTerrainWalls)
             throw new Error('Save resizing tools are unavailable');
+          let sourceSimulationHeight = guiControls_default.simHeight;
+          if (guiControlsFromSaveFile) {
+            const savedControls = JSON.parse(guiControlsFromSaveFile);
+            if (Number.isFinite(savedControls.simHeight) && savedControls.simHeight > 0)
+              sourceSimulationHeight = savedControls.simHeight;
+          }
           baseTexF32 = saveLoad.resampleGrid(
             baseTexF32, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 4);
           waterTexF32 = saveLoad.resampleGrid(
             waterTexF32, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 4);
-          wallTexI8 = saveLoad.resampleGrid(
-            wallTexI8, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 4, 'nearest');
+          wallTexI8 = saveLoad.resampleTerrainWalls(
+            wallTexI8, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY,
+            sourceSimulationHeight, resize.targetHeight);
           if (smokeTexF32)
             smokeTexF32 = saveLoad.resampleGrid(
               smokeTexF32, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 1);
-          if (heightF32)
+          if (heightF32) {
             heightF32 = saveLoad.resampleTerrainHeight(
-              heightF32, resize.sourceX, resize.targetX, resize.sourceY, resize.targetY);
+              heightF32, resize.sourceX, resize.targetX, resize.sourceY, resize.targetY,
+              sourceSimulationHeight, resize.targetHeight);
+          }
           if (guiControlsFromSaveFile)
             guiControlsFromSaveFile = rescaleSavedEntityPositions(guiControlsFromSaveFile, resize);
           sim_res_x = resize.targetX;
@@ -12832,8 +12843,10 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
   }
 
   canvas.addEventListener('webglcontextlost', function(ev) {
-    console.error('WebGL context lost — GPU reset (often first frames at high resolution).');
-    const msg = 'The GPU reset while running this simulation. Refresh with Ctrl+Shift+R. Ultra-wide grids like 16000×200 start at 1 physics step and speed up once the GPU is warm.';
+    glContextLost = true;
+    console.error('WebGL context lost — GPU reset while running ' + sim_res_x + '×' + sim_res_y + '.');
+    const msg = 'The GPU reset while running this ' + sim_res_x + '×' + sim_res_y +
+      ' simulation. Rendering has stopped. Refresh with Ctrl+Shift+R; if it happens again, try a smaller grid and close other GPU-heavy apps.';
     if (loadingBar && typeof loadingBar.showError === 'function')
       loadingBar.showError(msg);
     else
@@ -21371,11 +21384,14 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
   function getFramePressure()
   {
-    // 0 = comfortable, 1 = heavy. Use measured frame time — do not fake pressure
-    // from cell count, or a 12000×200 grid stays in lite-mode on a fast GPU.
+    // 0 = comfortable, 1 = heavy. Use observed CPU/GPU load, not cell count alone,
+    // so a large grid can still use full quality on a fast GPU.
     if (guiControls.performanceAutoScaling === false)
       return 0;
     let p = clamp((smoothedFrameMs - TARGET_FRAME_MS) / 36.0, 0, 1);
+    // GPU work can be slow while JS only queues commands quickly. Ignore the
+    // healthy 1–2 fence floor and scale optional passes before the queue stalls.
+    p = Math.max(p, clamp((gpuFramesPending - 2) / 2, 0, 1));
     if (p > 0.05) {
       const resBias = clamp((getResolutionCostFactor() - 1.0) * 0.10, 0, 0.22);
       p = clamp(p + resBias, 0, 1);
@@ -32113,6 +32129,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
   function draw()
   { // Runs for every frame
+    if (glContextLost)
+      return;
     const frameDrawStart = performance.now();
     var inputType = -1;
     let camPanSpeed = guiControls.camSpeed;
