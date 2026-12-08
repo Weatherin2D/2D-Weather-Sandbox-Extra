@@ -654,7 +654,6 @@ const guiControls_default = {
   graphFixedY : 0,
   realDewPoint : false, // show real dew point in graph, instead of dew point with cloud water included
   enablePrecipitation : true,
-  showDrops : false,
   enableRainbows : true,
   smoothClouds : true, // Hermite-smoothed cloud edges (original smoother look)
   paused : false,
@@ -877,7 +876,6 @@ var lightningCacheW = 0;
 var lightningCacheH = 0;
 const LIGHTNING_CACHE_SCALE = 6;
 const LIGHTNING_FLASH_DURATION = 11;
-var particleLightningReadBuffer = new Float32Array(4);
 
 // Non-blocking GPU->CPU readback: readPixels into a PIXEL_PACK_BUFFER guarded by a
 // fence, then collect on a later frame. Avoids draining the GPU pipeline every frame.
@@ -936,11 +934,7 @@ function pollAsyncReadPixels(reader, dst)
   return true;
 }
 
-var particleLightningReader = createAsyncPixelReader();
-var inactiveDropletReader = createAsyncPixelReader();
 var lightningSummaryReader = createAsyncPixelReader();
-var inactiveDropletScratch = new Float32Array(4);
-var inactiveDropletSampleIter = -1000;
 
 // Grow-only scratch for per-iteration CPU patch readbacks (avoids GC churn).
 var cpuPatchScratch = {};
@@ -1065,39 +1059,6 @@ var sunIsUp = true;
 
 var airplaneMode = false;
 
-var dropletFollowID = -1;
-
-const DROPLET_WIDTH_CM_THRESHOLD_MM = 10;
-
-/** Equivalent oblate spheroid widths (mm) from droplet mass, phase, and density. */
-function computeDropletWidths(water, ice, density)
-{
-  const totalMass = Math.max(water, 0) + Math.max(ice, 0);
-  if (totalMass < 0.001)
-    return { horiz: 0, vert: 0, horizStr: '0 mm', vertStr: '0 mm' };
-
-  const radius = Math.pow(totalMass, 1 / 3);
-  const mmPerRadius = 8.0;
-  const baseDiam = radius * 2 * mmPerRadius;
-  const liquidFrac = water / totalMass;
-  const oblate = liquidFrac * 0.38 + (density >= 0.82 ? 0.12 : 0) + (density < 0.45 ? 0.08 : 0);
-  const aspect = 1 + clamp(oblate, 0, 0.55);
-  const horiz = baseDiam * aspect;
-  const vert = baseDiam / aspect;
-  return {
-    horiz,
-    vert,
-    horizStr: formatDropletWidthMm(horiz),
-    vertStr: formatDropletWidthMm(vert)
-  };
-}
-
-function formatDropletWidthMm(mm)
-{
-  if (mm >= DROPLET_WIDTH_CM_THRESHOLD_MM)
-    return (mm / 10).toFixed(2) + ' cm';
-  return mm.toFixed(2) + ' mm';
-}
 
 var minShadowLight = 0.02;
 
@@ -4798,8 +4759,8 @@ function fillOverlayColumnSample(out, baseAll, waterAll, wallAll, chargeAll, sx,
 }
 
 const DROPLET_VIEW_CONFIGS = [
-  { mode: 'DISP_HAIL_SIZE',     scaleId: 'hailSize',     label: 'Hail Size',     unit: 'mm', channel: 0, min: 0, max: 100 },
-  { mode: 'DISP_DROPLET_SIZE',  scaleId: 'dropletSize',  label: 'Droplet Size',  unit: 'mm', channel: 1, min: 0, max: 100 },
+  { mode: 'DISP_HAIL_SIZE',     scaleId: 'hailSize',     label: 'Frozen Precipitation', unit: 'model', channel: 0, min: 0, max: 100 },
+  { mode: 'DISP_DROPLET_SIZE',  scaleId: 'dropletSize',  label: 'Precipitation Intensity', unit: 'model', channel: 1, min: 0, max: 100 },
 ];
 
 function isDropletSizeDisplayMode(mode)
@@ -10082,6 +10043,22 @@ window.loadData = async function()
   let file = fileInputEl && fileInputEl.files && fileInputEl.files[0];
 
   if (file) {                                                    // load data from save file
+    let requestedSaveResize = null;
+    const resizeToggle = document.getElementById('resizeSaveResolution');
+    if (resizeToggle && resizeToggle.checked) {
+      const targetX = parseInt(document.getElementById('simResSelX').value, 10);
+      const targetY = parseInt(document.getElementById('simResSelY').value, 10);
+      const targetHeight = parseInt(document.getElementById('simHeightSel').value, 10);
+      if (!Number.isInteger(targetX) || targetX < 100 || targetX > 50000
+          || !Number.isInteger(targetY) || targetY < 50 || targetY > 1000
+          || !Number.isInteger(targetHeight) || targetHeight < 5000 || targetHeight > 30000) {
+        alert('Choose a valid target resolution and simulation height before resizing this save.');
+        window.clearSaveFileInput();
+        return;
+      }
+      requestedSaveResize = { targetX, targetY, targetHeight };
+    }
+
     guiControlsFromSaveFile = null;
     weatherStations = [];
     weatherBalloons = [];
@@ -10143,24 +10120,13 @@ window.loadData = async function()
         return;
       }
 
-      const resizeToggle = document.getElementById('resizeSaveResolution');
-      if (resizeToggle && resizeToggle.checked) {
-        const targetX = parseInt(document.getElementById('simResSelX').value, 10);
-        const targetY = parseInt(document.getElementById('simResSelY').value, 10);
-        const targetHeight = parseInt(document.getElementById('simHeightSel').value, 10);
-        if (!Number.isInteger(targetX) || targetX < 100 || targetX > 50000
-            || !Number.isInteger(targetY) || targetY < 50 || targetY > 1000
-            || !Number.isInteger(targetHeight) || targetHeight < 5000 || targetHeight > 30000) {
-          alert('Choose a valid target resolution and simulation height before resizing this save.');
-          window.clearSaveFileInput();
-          return;
-        }
+      if (requestedSaveResize) {
         activeSaveResize = {
           sourceX: sim_res_x,
           sourceY: sim_res_y,
-          targetX: targetX,
-          targetY: targetY,
-          targetHeight: targetHeight,
+          targetX: requestedSaveResize.targetX,
+          targetY: requestedSaveResize.targetY,
+          targetHeight: requestedSaveResize.targetHeight,
         };
       }
 
@@ -13223,6 +13189,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.useProgram(advectionProgram);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'evapHeat'), guiControls.evapHeat);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'meltingHeat'), guiControls.meltingHeat);
+    gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
+    gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
     gl.useProgram(boundaryProgram);
     gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'meltingHeat'), guiControls.meltingHeat);
     gl.useProgram(advectionProgram);
@@ -13976,6 +13944,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'snowDensity'), guiControls.snowDensity);
+        gl.useProgram(advectionProgram);
+        gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
       })
       .name('Snow Density');
 
@@ -13983,6 +13953,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'fallSpeed'), guiControls.fallSpeed);
+        gl.useProgram(advectionProgram);
+        gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
       })
       .name('Fall Speed');
 
@@ -14022,8 +13994,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
       })
       .name('Evaporation Rate');
-
-    precipitation_folder.add(guiControls, 'inactiveDroplets', 0, NUM_DROPLETS).listen().name('Inactive Droplets');
 
     var radar_folder = datGui.addFolder('Radar');
     radarGuiFolder = radar_folder;
@@ -14081,8 +14051,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         'Air Quality' : 'DISP_AIRQUALITY',
         'Temperature Change' : 'DISP_TEMPERATURE_CHANGE',
         'Charge' : 'DISP_CHARGE',
-        'Hail Size' : 'DISP_HAIL_SIZE',
-        'Droplet Size' : 'DISP_DROPLET_SIZE',
+        'Frozen Precipitation' : 'DISP_HAIL_SIZE',
+        'Precipitation Intensity' : 'DISP_DROPLET_SIZE',
         'Radar Imagery' : 'DISP_RADAR',
         'Composite Radar' : 'DISP_RADAR_COMPOSITE',
         'World Radar' : 'DISP_RADAR_WORLD',
@@ -14203,7 +14173,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(realisticDisplayProgram, 'greenHueHue'), guiControls.greenHueHue);
       })
       .name('Core Glow Hue Shift');
-    displayAppearance.add(guiControls, 'showDrops').name('Show Droplets').listen();
     displayAppearance.add(guiControls, 'enableRainbows').name('Rainbows').listen();
     displayAppearance.add(guiControls, 'smoothClouds').name('Smooth Clouds').listen();
     displayAppearance.add(guiControls, 'floodWaterOpacity', 0.0, 1.0, 0.01)
@@ -20164,7 +20133,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     debugLog('[0] Mass:  ', precipitationFeedbackTextureValues[0]);
     debugLog('[1] Heat:', precipitationFeedbackTextureValues[1]); // net effect of ir
     debugLog('[2] Vapor:   ', precipitationFeedbackTextureValues[2]);
-    debugLog('[3] Snow deposition:     ', precipitationFeedbackTextureValues[3]);
+    debugLog('[3] Precipitation mass change:', precipitationFeedbackTextureValues[3]);
   }
 
 
@@ -20216,10 +20185,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
         guiControls.paused = !guiControls.paused;
         handlePause();
       } },
-    { id: 'showDrops', name: 'Toggle precipitation drops', category: 'Simulation', defaultCode: 'KeyD',
-      onDown() {
-        setSyncedGuiControl('showDrops', !guiControls.showDrops);
-      } },
     { id: 'brushResizeHold', name: 'Hold to resize brush with scroll', category: 'Tools', defaultCode: 'KeyB',
       onDown() {
         bPressed = true;
@@ -20262,8 +20227,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     { id: 'displayRisk', name: 'Risk display mode', category: 'Display', defaultCode: 'KeyZ',
       onDown() { guiControls.displayMode = 'DISP_RISK'; },
       onUp() { zPressed = false; } },
-    { id: 'logDroplets', name: 'Log droplets / toggle follow', category: 'Simulation', defaultCode: 'KeyX',
-      onDown() { logDropletsAndToggleFollow(); } },
     { id: 'airplaneOrDirection', name: 'Airplane mode / change direction', category: 'Airplane', defaultCode: 'KeyA',
       onDown(e) {
         if (airplaneMode)
@@ -21501,6 +21464,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   {
     if (!guiControls.enablePrecipitation)
       return false;
+    if (guiControls.reducedPrecipitation && (iterIndex & 1) !== 0)
+      return false;
     if (guiControls.performanceAutoScaling === false && !guiControls.highResPerformanceMode)
       return true;
     const pressure = getFramePressure();
@@ -21968,8 +21933,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const cinematicCamMaxVelShader = await loadShader('cinematicCamMaxVelShader.frag');
   const lightningDebugShader = await loadShader('lightningDebugShader.frag');
   const chargeDisplayShader = await loadShader('chargeDisplayShader.frag');
-  const dropletSizeAccumVertexShader = await loadShader('dropletSizeAccumShader.vert');
-  const dropletSizeAccumShader = await loadShader('dropletSizeAccumShader.frag');
   const dropletSizeDisplayShader = await loadShader('dropletSizeDisplayShader.frag');
   const vorticityShader = await loadShader('vorticityShader.frag');
   const boundaryShader = await loadShader('boundaryShader.frag');
@@ -21980,7 +21943,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   // Loading it only risks stale-cache compile failures against the restored lightningV2.glsl.
   let lightningIllumShader = null;
 
-  const lightningLocationShader = await loadShader('lightningLocationShader.frag');
 
   const setupShader = await loadShader('setupShader.frag');
   const setupHeightShader = await loadShader('setupHeight.frag');
@@ -22046,7 +22008,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const boundaryProgram = createProgram(simVertexShader, boundaryShader);
   const lightingProgram = createProgram(simVertexShader, lightingShader);
   lightningIllumProgram = null;
-  const lightningLocationProgram = createProgram(simVertexShader, lightningLocationShader);
   const setupProgram = createProgram(simVertexShader, setupShader);
   const setupHeightProgram = createProgram(simVertexShader, setupHeightShader);
   const sculptTerrainProgram = createProgram(simVertexShader, sculptTerrainShader);
@@ -22056,8 +22017,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   gl.deleteShader(simVertexShader);
 
   const chargeDisplayProgram = createProgram(dispVertexShader, chargeDisplayShader);
-  const dropletSizeAccumProgram = createProgram(dropletSizeAccumVertexShader, dropletSizeAccumShader);
-  gl.deleteShader(dropletSizeAccumVertexShader);
   const dropletSizeDisplayProgram = createProgram(dispVertexShader, dropletSizeDisplayShader);
   const temperatureDisplayProgram = createProgram(dispVertexShader, temperatureDisplayShader);
   const temperatureChangeDisplayProgram = createProgram(dispVertexShader, temperatureChangeDisplayShader);
@@ -22415,6 +22374,10 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const precipitationVertexShader = await loadShader('precipitationShader.vert');
   const precipitationShader = await loadShader('precipitationShader.frag');
   const precipitationProgram = createProgram(precipitationVertexShader, precipitationShader, [ 'position_out', 'mass_out', 'density_out' ]);
+  const precipitationFluidVertexShader = await loadShader('simShader.vert');
+  const precipitationFluidShader = await loadShader('precipitationFluidShader.frag');
+  const precipitationFluidProgram = createProgram(precipitationFluidVertexShader, precipitationFluidShader);
+  gl.deleteShader(precipitationFluidVertexShader);
 
   // Radar display setup
   const radarVertexShader = await loadShader('dispShader.vert');
@@ -22463,7 +22426,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
   function setupPrecipitationBuffers()
   {
-    cancelAsyncReadPixels(inactiveDropletReader);
     gl.bindVertexArray(precipitationVao_0);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, precipVertexBuffer_0);
@@ -22549,110 +22511,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
     gl.bindBuffer(gl.ARRAY_BUFFER, null); // buffers are bound via VAO's
     gl.bindVertexArray(fluidVao);         // set screenfilling rect again
-  }
-
-
-  const valsPerDroplet = 5;
-
-  function logDropletsAndToggleFollow()
-  {
-    if (dropletFollowID >= 0) { // disable follow droplet
-      dropletFollowID = -1;
-      let dropletInfoCanvas = document.getElementById('dropletInfoCanvas');
-      dropletInfoCanvas.style.display = 'none';
-      return;
-    }
-
-    // Pick the closest active droplet to the cursor
-    let tempDroplets = new Float32Array(valsPerDroplet * NUM_DROPLETS);
-    gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, even ? precipVertexBuffer_0 : precipVertexBuffer_1); // x, y, water, ice, density
-    gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, tempDroplets);
-
-    debugLog(' ');
-    debugLog(' ');
-    debugLog('DROPLETS:-----------------------------------------');
-    debugLog(' ');
-
-    let closestN = -1;
-    let closestDist = Infinity;
-    let closestX = 0, closestY = 0, closestWater = 0, closestIce = 0, closestDensity = 0;
-
-    for (let n = 0; n < NUM_DROPLETS; n++) {
-      let i = n * valsPerDroplet;
-      let X = tempDroplets[i + 0];
-      let Y = tempDroplets[i + 1];
-      let x = (X + 1.0) / 2.0;
-      let y = (Y + 1.0) / 2.0;
-      let water = tempDroplets[i + 2];
-      let ice = tempDroplets[i + 3];
-      let density = tempDroplets[i + 4];
-
-      if (water < 0) continue; // inactive droplet
-
-      let dx = (mouseXinSim - x) * sim_aspect;
-      let dy = mouseYinSim - y;
-      let dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist < closestDist) {
-        closestDist = dist;
-        closestN = n;
-        closestX = x;
-        closestY = y;
-        closestWater = water;
-        closestIce = ice;
-        closestDensity = density;
-      }
-    }
-
-    if (closestN >= 0) {
-      debugLog('n:', closestN);
-      debugLog('x:', closestX);
-      debugLog('y:', closestY);
-      debugLog('water:', closestWater);
-      debugLog('Ice:', closestIce);
-      debugLog('Density:', closestDensity);
-      const w = computeDropletWidths(closestWater, closestIce, closestDensity);
-      debugLog('Width H:', w.horizStr);
-      debugLog('Width V:', w.vertStr);
-      debugLog('dist:', closestDist);
-      debugLog(' ');
-
-      dropletFollowID = closestN;
-      let dropletInfoCanvas = document.getElementById('dropletInfoCanvas');
-      dropletInfoCanvas.style.display = 'block';
-    }
-
-    debugLog(NUM_DROPLETS, 'total droplets. Closest droplet:', closestN >= 0 ? closestN : 'none');
-  }
-
-
-  function readDropletData(n)
-  {
-    let i = n * valsPerDroplet;
-    let byteOffset = i * 4; // Convert to byte offset
-
-    let dropletData = new Float32Array(valsPerDroplet);
-    gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, even ? precipVertexBuffer_0 : precipVertexBuffer_1);
-    gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, byteOffset, dropletData, 0, valsPerDroplet);
-
-    dropletData[0] = (dropletData[0] + 1.0) / 2.0;
-    dropletData[1] = (dropletData[1] + 1.0) / 2.0;
-
-    // let x = dropletData[0];
-    // let y = dropletData[1];
-    // let water = dropletData[2];
-    // let ice = dropletData[3];
-    // let density = dropletData[4];
-
-    // debugLog('Droplet ', n);
-    // debugLog('x:', x);
-    // debugLog('y:', y);
-    // debugLog('water:', water);
-    // debugLog('Ice:', ice);
-    // debugLog('Density:', density);
-    // debugLog(' ');
-
-    return dropletData;
   }
 
 
@@ -23211,6 +23069,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   gl.bindFramebuffer(gl.FRAMEBUFFER, precipitationFeedbackFrameBuff);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, precipitationFeedbackTexture, 0);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, precipitationDepositionTexture, 0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, dropletSizeTexture, 0);
+  gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
 
   configurePrecipitationGpuCapabilities();
   if (guiControls && guiControls.enablePrecipitation) {
@@ -23686,8 +23546,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     { id: 'radarQpe',          name: 'Radar QPE',          col:55, stops: 33, interpolate: false },
     { id: 'radarVil',          name: 'Radar VIL',          col:56, stops: 33, interpolate: false },
     { id: 'radarAccum',        name: 'Radar Accumulation', col:57, stops: 33, interpolate: false },
-    { id: 'hailSize',          name: 'Hail Size',          col:58, stops: 33, interpolate: true },
-    { id: 'dropletSize',       name: 'Droplet Size',       col:59, stops: 33, interpolate: true },
+    { id: 'hailSize',          name: 'Frozen Precipitation', col:58, stops: 33, interpolate: true },
+    { id: 'dropletSize',       name: 'Precipitation Intensity', col:59, stops: 33, interpolate: true },
     { id: 'thetae',            name: 'Equivalent Potential Temp', col:63, stops: 33, interpolate: true },
     { id: 'coldPool',          name: 'Cold Pool',          col:64, stops: 33, interpolate: false },
     { id: 'dewpoint',          name: 'Dewpoint',           col:65, stops: 33, interpolate: true },
@@ -24625,8 +24485,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
           <button class="cse-offset-btn" id="cse-view-temp">Temperature</button>
           <button class="cse-offset-btn" id="cse-view-cape">CAPE</button>
           <button class="cse-offset-btn" id="cse-view-lt-hotspots">Lt Hotspots</button>
-          <button class="cse-offset-btn" id="cse-view-hail-size">Hail Size</button>
-          <button class="cse-offset-btn" id="cse-view-droplet-size">Droplet Size</button>
+          <button class="cse-offset-btn" id="cse-view-hail-size">Frozen Precipitation</button>
+          <button class="cse-offset-btn" id="cse-view-droplet-size">Precipitation Intensity</button>
         </div>
         <div class="cse-stops" id="cse-stops"></div>
         <div class="cse-divider"></div>
@@ -26392,10 +26252,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     gl.uniform2f(gl.getUniformLocation(lightningIllumProgram, 'aspectRatios'), sim_aspect, canvas.width / Math.max(canvas.height, 1));
   }
 
-  gl.useProgram(lightningLocationProgram);
-  gl.uniform1i(gl.getUniformLocation(lightningLocationProgram, 'precipFeedbackTex'), 0);
-  gl.uniform2f(gl.getUniformLocation(lightningLocationProgram, 'resolution'), sim_res_x, sim_res_y);
-  gl.uniform2f(gl.getUniformLocation(lightningLocationProgram, 'texelSize'), texelSizeX, texelSizeY);
 
   gl.useProgram(precipitationProgram);
   gl.uniform1i(gl.getUniformLocation(precipitationProgram, 'baseTex'), 0);
@@ -27050,6 +26906,25 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const uloc_precip_userInputValues    = gl.getUniformLocation(precipitationProgram,     'userInputValues');
   const uloc_precip_userInputType      = gl.getUniformLocation(precipitationProgram,     'userInputType');
   const uloc_precip_wrapHorizontally   = gl.getUniformLocation(precipitationProgram,     'wrapHorizontally');
+  const uloc_precipFluid_baseTex = gl.getUniformLocation(precipitationFluidProgram, 'baseTex');
+  const uloc_precipFluid_waterTex = gl.getUniformLocation(precipitationFluidProgram, 'waterTex');
+  const uloc_precipFluid_wallTex = gl.getUniformLocation(precipitationFluidProgram, 'wallTex');
+  const uloc_precipFluid_texelSize = gl.getUniformLocation(precipitationFluidProgram, 'texelSize');
+  const uloc_precipFluid_resolution = gl.getUniformLocation(precipitationFluidProgram, 'resolution');
+  const uloc_precipFluid_dryLapse = gl.getUniformLocation(precipitationFluidProgram, 'dryLapse');
+  const uloc_precipFluid_spawnChance = gl.getUniformLocation(precipitationFluidProgram, 'spawnChanceMult');
+  const uloc_precipFluid_aboveZeroThreshold = gl.getUniformLocation(precipitationFluidProgram, 'aboveZeroThreshold');
+  const uloc_precipFluid_subZeroThreshold = gl.getUniformLocation(precipitationFluidProgram, 'subZeroThreshold');
+  const uloc_precipFluid_snowDensity = gl.getUniformLocation(precipitationFluidProgram, 'snowDensity');
+  const uloc_precipFluid_fallSpeed = gl.getUniformLocation(precipitationFluidProgram, 'fallSpeed');
+  const uloc_precipFluid_stepScale = gl.getUniformLocation(precipitationFluidProgram, 'stepScale');
+  const uloc_precipFluid_growthRate0C = gl.getUniformLocation(precipitationFluidProgram, 'growthRate0C');
+  const uloc_precipFluid_growthRate30C = gl.getUniformLocation(precipitationFluidProgram, 'growthRate_30C');
+  const uloc_precipFluid_freezingRate = gl.getUniformLocation(precipitationFluidProgram, 'freezingRate');
+  const uloc_precipFluid_meltingRate = gl.getUniformLocation(precipitationFluidProgram, 'meltingRate');
+  const uloc_precipFluid_evapRate = gl.getUniformLocation(precipitationFluidProgram, 'evapRate');
+  const uloc_precipFluid_evapHeat = gl.getUniformLocation(precipitationFluidProgram, 'evapHeat');
+  const uloc_precipFluid_meltingHeat = gl.getUniformLocation(precipitationFluidProgram, 'meltingHeat');
 
   function uploadPrecipLightningSpawnUniforms()
   {
@@ -27066,7 +26941,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     if (uloc_precip_lightningIcWeight)
       gl.uniform1f(uloc_precip_lightningIcWeight, Math.max(guiControls.intracloudFrequency || 0, 0));
   }
-  const uloc_lightningLocation_iterNum = gl.getUniformLocation(lightningLocationProgram, 'iterNum');
 
   // bloom blur
   const uloc_bloom_bloomTexture        = gl.getUniformLocation(bloomBlurProgram, 'bloomTexture');
@@ -28252,31 +28126,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     const channels = getCachedActiveLightningChannels();
     lightningFrameCpuCache.strikeChannels = channels.filter(ch => getCachedChannelStrikeChance(ch) > 0);
     return lightningFrameCpuCache.strikeChannels;
-  }
-
-  function updateDropletSizeTexture()
-  {
-    if (!guiControls.enablePrecipitation || NUM_DROPLETS < 1)
-      return;
-
-    const srcVAO = even ? precipitationVao_0 : precipitationVao_1;
-
-    gl.useProgram(dropletSizeAccumProgram);
-    gl.bindVertexArray(srcVAO);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, dropletSizeFrameBuff);
-    gl.viewport(0, 0, sim_res_x, sim_res_y);
-    gl.drawBuffers([ gl.COLOR_ATTACHMENT0 ]);
-    gl.clearColor(0.0, 0.0, 0.0, 0.0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.MAX);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.drawArrays(gl.POINTS, 0, NUM_DROPLETS);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.disable(gl.BLEND);
-
-    gl.bindVertexArray(fluidVao);
   }
 
   function getCachedStormChargeReadiness()
@@ -29989,50 +29838,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     registerRadarLightningStrike(eventKey, pos.simX, pos.simY, strike.ltType);
   }
 
-  function v2OwnsLightningDataTex()
-  {
-    const st = proceduralLightningState;
-    return !!(st && st.strikes && st.strikes.length > 0 && st.builtEventId >= 0 && st.eventAge >= 0);
-  }
-
-  function detectParticleLightningStrike()
-  {
-    if (!guiControls.soundThunderEnabled && !guiControls.radarLightningIcons)
-      return;
-    // SDF bolts can come from precip particles as well as V2. Skip only when V2
-    // already owns the displayed bolt (icons were registered at activation).
-    if (v2OwnsLightningDataTex())
-      return;
-    let readIterNum = -1;
-    if (asyncPixelReaderBusy(particleLightningReader)) {
-      const issuedAt = particleLightningReader.meta;
-      if (pollAsyncReadPixels(particleLightningReader, particleLightningReadBuffer))
-        readIterNum = issuedAt;
-    }
-    if (!asyncPixelReaderBusy(particleLightningReader)) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, lightningDataFrameBuff);
-      beginAsyncReadPixels(particleLightningReader, 0, 0, 1, 1, gl.RGBA, gl.FLOAT,
-        particleLightningReadBuffer.byteLength, iterNum);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    }
-    if (readIterNum < 0)
-      return;
-    const data = particleLightningReadBuffer;
-    const startIter = Math.floor(data[2] + 0.5);
-    const intensity = data[3];
-    if (!(intensity > 0.5) || !(startIter >= 1))
-      return;
-    if (readIterNum - startIter > 12)
-      return;
-    const eventKey = 'particle-' + startIter;
-    if (guiControls.radarLightningIcons)
-      registerRadarLightningStrike(eventKey, clamp(data[0] * sim_res_x, 0, sim_res_x - 1),
-        clamp(data[1] * sim_res_y, sim_res_y * 0.07, sim_res_y * 0.88), intensity > 1.0 ? 5 : 1);
-    if (guiControls.soundThunderEnabled) {
-      playThunderForStrike(eventKey, data[0], data[1], Math.max(intensity, 1.2));
-    }
-  }
-
   function shouldShowRadarLightningOverlay()
   {
     return isRadarDisplayMode(guiControls.displayMode)
@@ -30154,8 +29959,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     const displayName = (guiControls.displayMode || '').replace(/^DISP_/, '');
     const lightningStyle = guiControls.lightningRenderStyle || 'classic';
     const boltCount = proceduralLightningState.strikes ? proceduralLightningState.strikes.length : 0;
-    const inactive = Math.round(guiControls.inactiveDroplets || 0);
-
     const leftLines = [
       '2D Weather Sandbox (F3 debug)',
       '',
@@ -30166,8 +29969,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       'Frame ' + frameNum + '  Iter ' + iterNum + '  Runtime ' + (typeof simRuntimeFrames === 'number' ? simRuntimeFrames : 0),
       '',
       'Sim: ' + sim_res_x + 'x' + sim_res_y + '  cell ' + cellM.toFixed(1) + ' m  height ' + Math.round(guiControls.simHeight) + ' m',
-      'Droplets: ' + NUM_DROPLETS + '  inactive ' + inactive
-        + '  reduced=' + (guiControls.reducedPrecipitation ? 'on' : 'off'),
       'Cam: xyz ' + cam.curXpos.toFixed(3) + ' / ' + cam.curYpos.toFixed(3) + ' / ' + cam.curZoom.toFixed(3)
         + '  zoomNorm ' + zoomNorm.toFixed(4)
         + (guiControls.cameraMode === 'CAM_CINEMATIC'
@@ -32286,7 +32087,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       && Math.abs(cam.tarZoom - cam.curZoom) < 1e-6;
     const canSkip = guiControls.paused && !SETUP_MODE && !airplaneMode && frameNum > 10
       && !multiplayerHostMode && !multiplayerPeerMode
-      && dropletFollowID < 0 && !isCinematicCameraActive()
+      && !isCinematicCameraActive()
       && !(replay && (replay.isPhysicsBlocked() || replay.isRecording() || replay.isForecastRunning()))
       && !leftMousePressed && !upPressed && !downPressed && !leftPressed && !rightPressed
       && !plusPressed && !minusPressed
@@ -32537,7 +32338,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
               && window.WeatherSandbox.replay.isPhysicsBlocked())) { // Simulation part
 
         let balloonSimIters = 0;
-        let particleLightningCheckPending = false;
 
         let nightAccelerationActive = !airplaneMode && !guiControls.slowMotion && !guiControls.realtimeMode
           && guiControls.dayNightCycle && guiControls.accelerateNight && guiControls.sunAngle < 0.;
@@ -32583,8 +32383,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
           refreshLightningFieldCache();
           resetLightningFrameCpuCache();
-          // June 8: particle lightning runs alongside procedural V2.
-          particleLightningCheckPending = guiControls.enablePrecipitation;
 
           if (numIterations > 0) {
             const synCount = packSynopticSystemsForGpu(synopticGpuPack);
@@ -32864,82 +32662,45 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, precipitationFeedbackFrameBuff);
+            gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
             gl.clear(gl.COLOR_BUFFER_BIT);         // clear precipitation feedback
             precipFeedbackReadyForRadar = false;
 
-            if (shouldRunPrecipitationThisIteration(i)) { // move precipitation, HUGE PERFORMANCE BOTTLENECK!
-
-              srcVAO = even ? precipitationVao_0 : precipitationVao_1;
-              destTF = even ? precipitationTF_1 : precipitationTF_0;
-              destVAO = even ? precipitationVao_1 : precipitationVao_0;
-
-              gl.useProgram(precipitationProgram);
-              gl.uniform1f(uloc_precip_iterNum, iterNum);
-              if (pollAsyncReadPixels(inactiveDropletReader, inactiveDropletScratch)) {
-                const inactiveCount = Math.max(inactiveDropletScratch[0], 0);
-                guiControls.inactiveDroplets = inactiveCount;
-                gl.uniform1f(uloc_precip_inactiveDroplets, inactiveCount > 0 ? inactiveCount : NUM_DROPLETS);
-              }
-              // Uniform removed in June 8 precip path; keep upload harmless if present.
-              if (uloc_precip_enableLegacyParticleLightning)
-                gl.uniform1f(uloc_precip_enableLegacyParticleLightning, 1.0);
-              uploadPrecipLightningSpawnUniforms();
-              // Precipitation brush: spawn/remove droplets under the cursor (type 5)
-              if (uloc_precip_userInputType)
-                gl.uniform1i(uloc_precip_userInputType, inputType === 5 ? inputType : -1);
-              if (uloc_precip_userInputValues) {
-                if (inputType === 5 && leftMousePressed)
-                  gl.uniform4f(uloc_precip_userInputValues, brushPosXinSim, mouseYinSim, brushIntensity, guiControls.brushSize * 0.5);
-                else
-                  gl.uniform4f(uloc_precip_userInputValues, -2.0, -2.0, 0.0, 0.0);
-              }
-              if (uloc_precip_wrapHorizontally)
-                gl.uniform1i(uloc_precip_wrapHorizontally, guiControls.wrapHorizontally ? 1 : 0);
-              gl.enable(gl.BLEND);
-              gl.blendFunc(gl.ONE, gl.ONE); // add everything together
+            if (shouldRunPrecipitationThisIteration(i)) {
+              gl.disable(gl.BLEND);
+              gl.useProgram(precipitationFluidProgram);
+              gl.uniform1i(uloc_precipFluid_baseTex, 0);
+              gl.uniform1i(uloc_precipFluid_waterTex, 1);
+              gl.uniform1i(uloc_precipFluid_wallTex, 2);
+              gl.uniform2f(uloc_precipFluid_texelSize, texelSizeX, texelSizeY);
+              gl.uniform2f(uloc_precipFluid_resolution, sim_res_x, sim_res_y);
+              gl.uniform1f(uloc_precipFluid_dryLapse, dryLapse);
+              gl.uniform1f(uloc_precipFluid_spawnChance, guiControls.spawnChance);
+              gl.uniform1f(uloc_precipFluid_aboveZeroThreshold, guiControls.aboveZeroThreshold);
+              gl.uniform1f(uloc_precipFluid_subZeroThreshold, guiControls.subZeroThreshold);
+              gl.uniform1f(uloc_precipFluid_snowDensity, guiControls.snowDensity);
+              gl.uniform1f(uloc_precipFluid_fallSpeed, guiControls.fallSpeed);
+              gl.uniform1f(uloc_precipFluid_stepScale, guiControls.reducedPrecipitation ? 2.0 : 1.0);
+              gl.uniform1f(uloc_precipFluid_growthRate0C, guiControls.growthRate0C);
+              gl.uniform1f(uloc_precipFluid_growthRate30C, guiControls.growthRate_30C);
+              gl.uniform1f(uloc_precipFluid_freezingRate, guiControls.freezingRate);
+              gl.uniform1f(uloc_precipFluid_meltingRate, guiControls.meltingRate);
+              gl.uniform1f(uloc_precipFluid_evapRate, guiControls.evapRate);
+              gl.uniform1f(uloc_precipFluid_evapHeat, guiControls.evapHeat);
+              gl.uniform1f(uloc_precipFluid_meltingHeat, guiControls.meltingHeat);
               gl.activeTexture(gl.TEXTURE0);
               gl.bindTexture(gl.TEXTURE_2D, baseTexture_1);
               gl.activeTexture(gl.TEXTURE1);
               gl.bindTexture(gl.TEXTURE_2D, waterTexture_1);
               gl.activeTexture(gl.TEXTURE2);
-              gl.bindTexture(gl.TEXTURE_2D, lightningDataTexture);
+              gl.bindTexture(gl.TEXTURE_2D, wallTexture_1);
+              gl.bindVertexArray(fluidVao);
+              gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-              gl.bindVertexArray(srcVAO);
-              gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, destTF);
-              gl.beginTransformFeedback(gl.POINTS);
-              gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1 ]);
-              gl.drawArrays(gl.POINTS, 0, NUM_DROPLETS);
-              gl.endTransformFeedback();
-
-              // sample to count number of inactive droplets (keep spawn rate stable)
-              if (Math.abs(iterNum - inactiveDropletSampleIter) >= 60 && !asyncPixelReaderBusy(inactiveDropletReader)) {
-                inactiveDropletSampleIter = iterNum;
-                gl.readBuffer(gl.COLOR_ATTACHMENT0);
-                beginAsyncReadPixels(inactiveDropletReader, 0, 0, 1, 1, gl.RGBA, gl.FLOAT,
-                  inactiveDropletScratch.byteLength, null);
-              }
-
-              gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-              gl.disable(gl.BLEND);
-              gl.bindVertexArray(fluidVao); // set screenfilling rect again
-
-              // Keep last good precip sample for radar before later iters clear it.
               precipFeedbackReadyForRadar = true;
               if (typeof cachedPrecipFeedbackTexture !== 'undefined' && cachedPrecipFeedbackTexture)
                 copyRadarPrecipCacheFromFeedback();
-
-              if (!v2OwnsLightningDataTex()) {
-                gl.useProgram(lightningLocationProgram);
-                gl.uniform1f(uloc_lightningLocation_iterNum, iterNum);
-                gl.activeTexture(gl.TEXTURE0);
-                gl.bindTexture(gl.TEXTURE_2D, precipitationFeedbackTexture);
-                gl.bindFramebuffer(gl.FRAMEBUFFER, lightningDataFrameBuff);
-                gl.drawBuffers([ gl.COLOR_ATTACHMENT0 ]);
-                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-              }
-              particleLightningCheckPending = true;
-
-              even = !even;
             }
 
             if (displayWeatherStations && iterNum % (guiControls.reducedWeatherStationUpdates ? 416 : 208) == 0) { // ~every 60 in game seconds:  0.00008 *3600 * 208 = 59.9, reduced = every 120 seconds
@@ -32982,9 +32743,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
           }
           iterNum++;
         }
-
-        if (particleLightningCheckPending)
-          detectParticleLightningStrike();
 
         // Update nukes
         for (let i = nukes.length - 1; i >= 0; i--) {
@@ -33073,41 +32831,9 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
         gl.uniform1f(postProc_exposure_loc, guiControls.exposure);
     }
 
-    // Follow droplet
-    if (dropletFollowID >= 0) {
-      let dropletInfo = readDropletData(dropletFollowID);
-      cam.setPosition(-dropletInfo[0] * 2.0 + 1.0, -dropletInfo[1] * 2.0 * (sim_res_y / sim_res_x) + (sim_res_y / sim_res_x));
-
-      let dropletInfoCanvas = document.getElementById('dropletInfoCanvas');
-      let ctx = dropletInfoCanvas.getContext('2d');
-
-      ctx.clearRect(0, 0, dropletInfoCanvas.width, dropletInfoCanvas.height);
-      ctx.fillStyle = '#00000055';
-      ctx.fillRect(0, 0, dropletInfoCanvas.width, dropletInfoCanvas.height);
-
-      ctx.fillStyle = '#FF0000';
-      ctx.fillRect(0, 0, 2, 2);
-
-      ctx.font = '15px Arial';
-      ctx.fillStyle = '#00AAFF';
-      ctx.fillText('Water: ' + dropletInfo[2].toFixed(2), 0, 15);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillText('Ice     : ' + dropletInfo[3].toFixed(2), 0, 30);
-      ctx.fillStyle = '#00FF00';
-      ctx.fillText('Dens : ' + dropletInfo[4].toFixed(2), 0, 45);
-      const widths = computeDropletWidths(dropletInfo[2], dropletInfo[3], dropletInfo[4]);
-      ctx.fillStyle = '#FFAA44';
-      ctx.fillText('Width H: ' + widths.horizStr, 0, 60);
-      ctx.fillText('Width V: ' + widths.vertStr, 0, 75);
-    }
-
     if (airplaneMode) {
       airplane.display();
     }
-
-    if (guiControls.enablePrecipitation && (guiControls.displayMode == 'DISP_REAL'
-        || isDropletSizeDisplayMode(guiControls.displayMode)))
-      updateDropletSizeTexture();
 
     const viewingTempChange = guiControls.displayMode == 'DISP_TEMPERATURE_CHANGE';
     if (viewingTempChange && !tempChangeHistorySeeded && !guiControls.disableTempChangeHistory)
@@ -33468,22 +33194,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); // draw to canvas
 
       gl.bindVertexArray(fluidVao);
-
-      // Keep droplet overlay visible even under lite/perf scaling — lightning
-      // frame spikes used to flip lite mode and make the drops vanish each flash.
-      if (guiControls.showDrops) {
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        // draw drops over clouds
-        // draw precipitation
-        gl.useProgram(precipDisplayProgram);
-        gl.uniform2f(uloc_precipDisp_aspectRatios, sim_aspect, canvas_aspect);
-        gl.uniform3f(uloc_precipDisp_view, cam.curXpos, cam.curYpos, cam.curZoom);
-        gl.bindVertexArray(destVAO);
-        gl.drawArrays(gl.POINTS, 0, NUM_DROPLETS);
-        gl.bindVertexArray(fluidVao); // set screenfilling rect again
-        gl.disable(gl.BLEND);
-      }
 
       // Radar overlay on realistic view
       if (shouldDrawRadarOverlayThisFrame()) {

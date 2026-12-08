@@ -217,7 +217,7 @@ void main()
 
 
     //  0.004 for rain visualisation
-    water[PRECIPITATION] = max(water[PRECIPITATION] * 0.997 - 0.00001 + precipFeedback[MASS] * 0.005, 0.0);
+    water[PRECIPITATION] = max(water[PRECIPITATION] + precipFeedback.a, 0.0); // grid pass supplies formation, evaporation, and surface-loss deltas
 
 
     // rain removes dust and smoke from air
@@ -666,11 +666,8 @@ void main()
           // Standing flood height is separate from soil moisture (packed in TOTAL).
           float floodMm = getFloodHeightMm(water[TOTAL]);
 
-          // Droplet ground-hits are sparse and often zero when precip is stride-skipped.
-          // Near-surface air PRECIPITATION persists between hits and drives wetting/floods.
-          float rainFromDrops = precipDeposition[RAIN_DEPOSITION] * 2.0;
-          float rainFromAir = max(waterX0Yp[PRECIPITATION], 0.0) * 0.55;
-          float rainInput = (rainFromDrops + rainFromAir) * max(rainfallAmountMult, 0.0);
+          float rainFromAir = precipDeposition[RAIN_DEPOSITION] * 2.0;
+          float rainInput = rainFromAir * max(rainfallAmountMult, 0.0);
           // Field capacity slows infiltration when soil is already wet; it is not a hard soil cap.
           float belowCap = max(soilFieldCapacity - water[SOIL_MOISTURE], 0.0);
           float wetFactor = smoothstep(0.0, soilFieldCapacity, belowCap);

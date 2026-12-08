@@ -74,7 +74,7 @@ void main()
     float cloud = max(water[CLOUD], 0.0);
     float massFb = max(feedback[0], 0.0);
     float vaporFb = feedback[2]; // evaporation (often negative cooling path) — use magnitude of drying
-    float snowDep = max(feedback[3], 0.0);
+    float snowDep = precip * (1.0 - smoothstep(-1.0, 1.0, tC));
     float hailMm = max(sizes.r, 0.0);
     float rh = relativeHumd(realTemp, water[TOTAL]);
 

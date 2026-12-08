@@ -17,6 +17,7 @@ const DEFAULT_SHADERS = [
   'pressureDisplayShader.frag',
   'pressureRowMeanShader.frag',
   'capeShader.frag',
+  'precipitationFluidShader.frag',
 ];
 
 function expandIncludes(src)

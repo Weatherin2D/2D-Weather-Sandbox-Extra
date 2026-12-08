@@ -1,0 +1,104 @@
+#version 300 es
+precision highp float;
+precision highp sampler2D;
+precision highp isampler2D;
+
+in vec2 texCoord;
+in vec2 fragCoord;
+in vec2 texCoordX0Yp;
+
+uniform sampler2D baseTex;
+uniform sampler2D waterTex;
+uniform isampler2D wallTex;
+
+uniform vec2 resolution;
+uniform vec2 texelSize;
+uniform float dryLapse;
+uniform float spawnChanceMult;
+uniform float aboveZeroThreshold;
+uniform float subZeroThreshold;
+uniform float snowDensity;
+uniform float fallSpeed;
+uniform float stepScale;
+uniform float growthRate0C;
+uniform float growthRate_30C;
+uniform float freezingRate;
+uniform float meltingRate;
+uniform float evapRate;
+uniform float evapHeat;
+uniform float meltingHeat;
+
+layout(location = 0) out vec4 feedbackOut;
+layout(location = 1) out vec2 depositionOut;
+layout(location = 2) out vec4 intensityOut;
+
+#include "common.glsl"
+
+void main()
+{
+  feedbackOut = vec4(0.0);
+  depositionOut = vec2(0.0);
+  intensityOut = vec4(0.0);
+
+  ivec4 wall = texture(wallTex, texCoord);
+  if (wall[DISTANCE] == 0) {
+    ivec4 wallAbove = texture(wallTex, texCoordX0Yp);
+    if (wall[VERT_DISTANCE] == 0 && wallAbove[DISTANCE] != 0) {
+      vec4 baseAbove = texture(baseTex, texCoordX0Yp);
+      vec4 waterAbove = texture(waterTex, texCoordX0Yp);
+      float tempC = KtoC(potentialToRealT(baseAbove[TEMPERATURE], texCoordX0Yp.y));
+      float snowFraction = 1.0 - smoothstep(-1.0, 1.0, tempC);
+      float cellHeightComp = 300.0 / max(resolution.y, 1.0);
+      float fallOffset = max(fallSpeed, 0.0) * 150.0 * cellHeightComp
+        * mix(1.0, clamp(snowDensity, 0.05, 1.0), snowFraction);
+      float surfaceFluxRate = clamp(fallOffset * 12.2 * stepScale, 0.01, 1.0);
+      float surfaceFlux = max(waterAbove[PRECIPITATION], 0.0) * surfaceFluxRate;
+
+      depositionOut[RAIN_DEPOSITION] = surfaceFlux * (1.0 - snowFraction) * 0.5;
+      depositionOut[SNOW_DEPOSITION] = surfaceFlux * snowFraction;
+    }
+    return;
+  }
+
+  vec4 base = texture(baseTex, texCoord);
+  vec4 water = texture(waterTex, texCoord);
+  float realTemp = potentialToRealT(base[TEMPERATURE], texCoord.y);
+  float tempC = KtoC(realTemp);
+  float snowFraction = 1.0 - smoothstep(-1.0, 1.0, tempC);
+  float cellHeightComp = 300.0 / max(resolution.y, 1.0);
+  float precip = max(water[PRECIPITATION], 0.0);
+  float cloud = max(water[CLOUD], 0.0);
+  intensityOut = vec4(precip * snowFraction * 10.0, precip * 10.0, 0.0, 1.0); // concentration-based diagnostics, not particle diameters
+
+  float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
+  float spawn = max(cloud - threshold, 0.0) * max(spawnChanceMult, 0.0) * 15.0 * cellHeightComp * stepScale;
+  float surfaceArea = pow(max(precip, 0.0), 1.0 / 3.0);
+  float growthRate = max(map_range(realTemp, CtoK(0.0), CtoK(-30.0), growthRate0C, growthRate_30C), growthRate0C);
+  float growth = cloud * growthRate * surfaceArea * cellHeightComp * stepScale;
+  float precipitationGain = min(cloud, max(spawn + growth, 0.0));
+
+  float freezing = tempC < 0.0
+    ? precip * min(-tempC * max(freezingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)
+    : 0.0;
+  float melting = tempC > 0.0
+    ? precip * min(tempC * max(meltingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)
+    : 0.0;
+
+  float saturationCapacity = max(maxWater(realTemp) - water[TOTAL], 0.0);
+  float evaporation = min(precip,
+    saturationCapacity * surfaceArea * max(evapRate, 0.0) * cellHeightComp * stepScale);
+
+  float surfaceRemoval = 0.0;
+  if (wall[VERT_DISTANCE] == 1) {
+    float fallOffset = max(fallSpeed, 0.0) * 150.0 * cellHeightComp
+      * mix(1.0, clamp(snowDensity, 0.05, 1.0), snowFraction);
+    surfaceRemoval = precip * clamp(fallOffset * 12.2 * stepScale, 0.01, 1.0);
+  }
+
+  feedbackOut[MASS] = precip;
+  feedbackOut[HEAT] = (precipitationGain * snowFraction * meltingHeat)
+    + (freezing - melting) * meltingHeat
+    - evaporation * (evapHeat + snowFraction * meltingHeat);
+  feedbackOut[VAPOR] = evaporation - precipitationGain;
+  feedbackOut.a = precipitationGain - evaporation - surfaceRemoval; // boundary integrates this scalar-mass delta
+}

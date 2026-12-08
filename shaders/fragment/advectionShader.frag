@@ -37,6 +37,8 @@ uniform bool wrapHorizontally;
 uniform float dryLapse;
 uniform float evapHeat;
 uniform float meltingHeat;
+uniform float precipitationFallSpeed;
+uniform float precipitationSnowDensity;
 uniform float condensationRate;
 uniform float cloudEvaporationRate;
 
@@ -136,7 +138,13 @@ void main()
 
     water.xyw = bilerpWall(waterTex, wallTex, fragCoord - velAtP).xyw; // centered (water.w = dust)
 
-    water[PRECIPITATION] = bilerpWall(waterTex, wallTex, fragCoord - velAtP + vec2(0, 0.05))[PRECIPITATION]; // precipitation visualization advected with flow, and downward
+    float precipTempC = KtoC(potentialToRealT(base[TEMPERATURE]));
+    float snowFraction = 1.0 - smoothstep(-1.0, 1.0, precipTempC);
+    float cellHeightComp = 300.0 / max(resolution.y, 1.0);
+    float fallOffset = max(precipitationFallSpeed, 0.0) * 150.0 * cellHeightComp
+      * mix(1.0, clamp(precipitationSnowDensity, 0.05, 1.0), snowFraction);
+    water[PRECIPITATION] = bilerpWall(waterTex, wallTex,
+      fragCoord - velAtP + vec2(0.0, fallOffset))[PRECIPITATION];
 
     smoke = bilerpWall(smokeTex, wallTex, fragCoord - velAtP).r; // combustion smoke, same advection as dust
 
