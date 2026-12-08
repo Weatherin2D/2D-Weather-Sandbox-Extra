@@ -71,11 +71,12 @@ void main()
   intensityOut = vec4(precip * snowFraction * 10.0, precip * 10.0, 0.0, 1.0); // concentration-based diagnostics, not particle diameters
 
   float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
-  float spawn = max(cloud - threshold, 0.0) * max(spawnChanceMult, 0.0) * 15.0 * cellHeightComp * stepScale;
+  float precipitableCloud = max(cloud - threshold, 0.0);
+  float spawn = precipitableCloud * max(spawnChanceMult, 0.0) * 15.0 * cellHeightComp * stepScale;
   float surfaceArea = pow(max(precip, 0.0), 1.0 / 3.0);
   float growthRate = max(map_range(realTemp, CtoK(0.0), CtoK(-30.0), growthRate0C, growthRate_30C), growthRate0C);
-  float growth = cloud * growthRate * surfaceArea * cellHeightComp * stepScale;
-  float precipitationGain = min(cloud, max(spawn + growth, 0.0));
+  float growth = precipitableCloud * growthRate * surfaceArea * cellHeightComp * stepScale;
+  float precipitationGain = min(precipitableCloud, max(spawn + growth, 0.0));
 
   float freezing = tempC < 0.0
     ? precip * min(-tempC * max(freezingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)

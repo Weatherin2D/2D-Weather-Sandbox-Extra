@@ -13231,6 +13231,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'freezingRate'), guiControls.freezingRate);
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingRate'), guiControls.meltingRate);
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
+    uploadPrecipitationFluidSettings();
     // Lightning spawn uniforms: also uploaded each precip frame (ulocs may not exist yet here).
     gl.uniform1i(gl.getUniformLocation(precipitationProgram, 'lightningEnabled'),
       guiControls.enableLightning !== false ? 1 : 0);
@@ -13253,6 +13254,27 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(postProc_bloomStrength_loc, guiControls.bloomStrength ?? 1.0);
     }
     setChargeGenerationUniforms();
+  }
+
+  function uploadPrecipitationFluidSettings()
+  {
+    gl.useProgram(precipitationFluidProgram);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'spawnChanceMult'), guiControls.spawnChance);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'aboveZeroThreshold'), guiControls.aboveZeroThreshold);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'subZeroThreshold'), guiControls.subZeroThreshold);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'snowDensity'), guiControls.snowDensity);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'fallSpeed'), guiControls.fallSpeed);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'stepScale'), guiControls.reducedPrecipitation ? 2.0 : 1.0);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'growthRate0C'), guiControls.growthRate0C);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'growthRate_30C'), guiControls.growthRate_30C);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'freezingRate'), guiControls.freezingRate);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'meltingRate'), guiControls.meltingRate);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'evapRate'), guiControls.evapRate);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'evapHeat'), guiControls.evapHeat);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'meltingHeat'), guiControls.meltingHeat);
+    gl.useProgram(advectionProgram);
+    gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
+    gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
   }
 
   function updateMenuStyle()
@@ -13931,6 +13953,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'aboveZeroThreshold'), guiControls.aboveZeroThreshold);
+        uploadPrecipitationFluidSettings();
       })
       .name('Precipitation Threshold +°C');
 
@@ -13938,6 +13961,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'subZeroThreshold'), guiControls.subZeroThreshold);
+        uploadPrecipitationFluidSettings();
       })
       .name('Precipitation Threshold -°C');
 
@@ -13949,6 +13973,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'spawnChanceMult'), guiControls.spawnChance);
+        uploadPrecipitationFluidSettings();
       })
       .name('Spawn Rate')
       .listen();
@@ -13957,8 +13982,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'snowDensity'), guiControls.snowDensity);
-        gl.useProgram(advectionProgram);
-        gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
+        uploadPrecipitationFluidSettings();
       })
       .name('Snow Density');
 
@@ -13966,8 +13990,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'fallSpeed'), guiControls.fallSpeed);
-        gl.useProgram(advectionProgram);
-        gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
+        uploadPrecipitationFluidSettings();
       })
       .name('Fall Speed');
 
@@ -13975,6 +13998,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'growthRate0C'), guiControls.growthRate0C);
+        uploadPrecipitationFluidSettings();
       })
       .name('Growth Rate 0°C');
 
@@ -13982,6 +14006,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'growthRate_30C'), guiControls.growthRate_30C);
+        uploadPrecipitationFluidSettings();
       })
       .name('Growth Rate -30°C');
 
@@ -13990,6 +14015,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'freezingRate'), guiControls.freezingRate);
+        uploadPrecipitationFluidSettings();
       })
       .name('Freezing Rate');
 
@@ -13998,6 +14024,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingRate'), guiControls.meltingRate);
+        uploadPrecipitationFluidSettings();
       })
       .name('Melting Rate');
 
@@ -14005,6 +14032,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
+        uploadPrecipitationFluidSettings();
       })
       .name('Evaporation Rate');
 
