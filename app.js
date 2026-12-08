@@ -1104,6 +1104,7 @@ var saveFileName = '';
 
 var guiControlsFromSaveFile = null;
 var guiSettingsLoadPreserve = false; // true while applying save/import settings (skip Lightning wipe)
+var activeSaveResize = null;
 
 // Home-screen startup presets captured from reference save
 // "cfdgds (4) (1).weathersandbox" — visual/shader look + performance toggles.
@@ -9234,8 +9235,10 @@ async function loadAirmassGeneratorsFromSave(dataBlob, sliceStart, totalBytes)
   }
 
   airmassGenerators = [];
-  for (let i = 0; i < count; i++)
-    airmassGenerators.push(new AirmassGenerator(airmassArray[i * 2], airmassArray[i * 2 + 1]));
+  for (let i = 0; i < count; i++) {
+    const pos = rescaleLoadedSavePosition(airmassArray[i * 2], airmassArray[i * 2 + 1]);
+    airmassGenerators.push(new AirmassGenerator(pos.x, pos.y));
+  }
 
   debugLog('Loaded ' + count + ' airmass generators');
   return offset + posBytes;
@@ -9370,8 +9373,10 @@ async function loadRadarTowersFromSave(dataBlob, sliceStart, totalBytes)
   }
 
   radars = [];
-  for (let i = 0; i < count; i++)
-    radars.push(new Radar(radarArray[i * 2], radarArray[i * 2 + 1]));
+  for (let i = 0; i < count; i++) {
+    const pos = rescaleLoadedSavePosition(radarArray[i * 2], radarArray[i * 2 + 1]);
+    radars.push(new Radar(pos.x, pos.y));
+  }
 
   refreshRadarOverlaySourceDropdown();
   debugLog('Loaded ' + count + ' radar towers');
@@ -9518,8 +9523,10 @@ async function loadMasterFormatSettings(dataBlob, sliceStart, totalBytes)
     const weatherStationArray = new Int16Array(weatherStationBuf);
     weatherStations = [];
 
-    for (let i = 0; i < numWeatherStations; i++)
-      weatherStations.push(new Weatherstation(weatherStationArray[i * 2], weatherStationArray[i * 2 + 1]));
+    for (let i = 0; i < numWeatherStations; i++) {
+      const pos = rescaleLoadedSavePosition(weatherStationArray[i * 2], weatherStationArray[i * 2 + 1]);
+      weatherStations.push(new Weatherstation(pos.x, pos.y));
+    }
 
     offset += wsBytes;
   } else if (numWeatherStations !== 0) {
@@ -9989,8 +9996,65 @@ function saveVersionHasAirmass(version)
   return version === saveFileVersionID || version === 263574039 || version === 263574038;
 }
 
+function rescaleLoadedSavePosition(x, y)
+{
+  if (!activeSaveResize)
+    return { x: x, y: y };
+  return {
+    x: Math.max(0, Math.min(activeSaveResize.targetX - 1,
+      Math.round(x * activeSaveResize.targetX / activeSaveResize.sourceX))),
+    y: Math.max(0, Math.min(activeSaveResize.targetY - 1,
+      Math.round(y * activeSaveResize.targetY / activeSaveResize.sourceY))),
+  };
+}
+
+function rescaleSavedEntityPositions(json, resize)
+{
+  const settings = JSON.parse(json);
+  const keys = [
+    '__savedTowns',
+    '__savedRadarTowers',
+    '__savedAirmassGenerators',
+    '__savedSynopticSystems',
+    '__savedDrylines',
+    '__savedSeaBreezes',
+    '__savedCustomToolEntities',
+  ];
+  for (let i = 0; i < keys.length; i++) {
+    const entities = settings[keys[i]];
+    if (!Array.isArray(entities))
+      continue;
+    for (let j = 0; j < entities.length; j++) {
+      const entity = entities[j];
+      if (!entity || !Number.isFinite(entity.x) || !Number.isFinite(entity.y))
+        continue;
+      const pos = {
+        x: entity.x * resize.targetX / resize.sourceX,
+        y: entity.y * resize.targetY / resize.sourceY,
+      };
+      entity.x = Math.max(0, Math.min(resize.targetX - 1, Math.round(pos.x)));
+      entity.y = Math.max(0, Math.min(resize.targetY - 1, Math.round(pos.y)));
+    }
+  }
+  const aviation = settings.__savedAviationTraffic;
+  if (aviation && Array.isArray(aviation.airports)) {
+    for (let i = 0; i < aviation.airports.length; i++) {
+      const airport = aviation.airports[i];
+      if (!airport || !Number.isFinite(airport.x) || !Number.isFinite(airport.y))
+        continue;
+      airport.x = Math.max(0, Math.min(resize.targetX - 1,
+        Math.round(airport.x * resize.targetX / resize.sourceX)));
+      airport.y = Math.max(0, Math.min(resize.targetY - 1,
+        Math.round(airport.y * resize.targetY / resize.sourceY)));
+    }
+  }
+  settings.simHeight = resize.targetHeight;
+  return JSON.stringify(settings);
+}
+
 window.loadData = async function()
 {
+  activeSaveResize = null;
   const mpSession = window.WeatherMultiplayer;
   if (mpSession && mpSession.connected && mpSession.isPeer() && !multiplayerSnapshotLoadInProgress) {
     const fileInput = document.getElementById('fileInput');
@@ -10076,6 +10140,27 @@ window.loadData = async function()
         window.clearSaveFileInput();
         if (loadingBar) await loadingBar.remove();
         return;
+      }
+
+      const resizeToggle = document.getElementById('resizeSaveResolution');
+      if (resizeToggle && resizeToggle.checked) {
+        const targetX = parseInt(document.getElementById('simResSelX').value, 10);
+        const targetY = parseInt(document.getElementById('simResSelY').value, 10);
+        const targetHeight = parseInt(document.getElementById('simHeightSel').value, 10);
+        if (!Number.isInteger(targetX) || targetX < 100 || targetX > 50000
+            || !Number.isInteger(targetY) || targetY < 50 || targetY > 1000
+            || !Number.isInteger(targetHeight) || targetHeight < 5000 || targetHeight > 30000) {
+          alert('Choose a valid target resolution and simulation height before resizing this save.');
+          window.clearSaveFileInput();
+          return;
+        }
+        activeSaveResize = {
+          sourceX: sim_res_x,
+          sourceY: sim_res_y,
+          targetX: targetX,
+          targetY: targetY,
+          targetHeight: targetHeight,
+        };
       }
 
       NUM_DROPLETS = computeNumDroplets(sim_res_x, sim_res_y);
@@ -10204,7 +10289,8 @@ window.loadData = async function()
               let weatherStationArray = new Int16Array(weatherStationBuf, 0, safeLen / Int16Array.BYTES_PER_ELEMENT);
               const count = Math.floor(weatherStationArray.length / 2);
               for (i = 0; i < count; i++) {
-                weatherStations.push(new Weatherstation(weatherStationArray[i * 2], weatherStationArray[i * 2 + 1]));
+                const pos = rescaleLoadedSavePosition(weatherStationArray[i * 2], weatherStationArray[i * 2 + 1]);
+                weatherStations.push(new Weatherstation(pos.x, pos.y));
               }
             }
           }
@@ -10242,11 +10328,36 @@ window.loadData = async function()
       }
 
       try {
+        if (activeSaveResize) {
+          const resize = activeSaveResize;
+          const saveLoad = window.WeatherSandbox && window.WeatherSandbox.saveLoad;
+          if (!saveLoad || !saveLoad.resampleGrid || !saveLoad.resampleTerrainHeight)
+            throw new Error('Save resizing tools are unavailable');
+          baseTexF32 = saveLoad.resampleGrid(
+            baseTexF32, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 4);
+          waterTexF32 = saveLoad.resampleGrid(
+            waterTexF32, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 4);
+          wallTexI8 = saveLoad.resampleGrid(
+            wallTexI8, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 4, 'nearest');
+          if (smokeTexF32)
+            smokeTexF32 = saveLoad.resampleGrid(
+              smokeTexF32, resize.sourceX, resize.sourceY, resize.targetX, resize.targetY, 1);
+          if (heightF32)
+            heightF32 = saveLoad.resampleTerrainHeight(
+              heightF32, resize.sourceX, resize.targetX, resize.sourceY, resize.targetY);
+          if (guiControlsFromSaveFile)
+            guiControlsFromSaveFile = rescaleSavedEntityPositions(guiControlsFromSaveFile, resize);
+          sim_res_x = resize.targetX;
+          sim_res_y = resize.targetY;
+          sim_height = resize.targetHeight;
+          activeSaveResize = null;
+        }
         sanitizeFloodWaterTexture(waterTexF32, wallTexI8, sim_res_x, sim_res_y);
         if (!smokeTexF32)
           smokeTexF32 = migrateLegacyAerosolToSmoke(waterTexF32, wallTexI8, sim_res_x, sim_res_y);
         await mainScript(baseTexF32, waterTexF32, wallTexI8, precipArray, smokeTexF32, heightF32);
       } catch (e) {
+        activeSaveResize = null;
         console.error('Failed to load save file', e);
         alert('Failed to load save file: ' + e.message);
         window.clearSaveFileInput();

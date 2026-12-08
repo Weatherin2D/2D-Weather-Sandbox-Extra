@@ -8,7 +8,7 @@
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "relay": "node server/relay.js",
-    "test": "node test/relay-integration.js",
+    "test": "node test/save-resolution.test.js && node test/relay-integration.js",
     "lint": "eslint . --max-warnings 99999",
     "validate:shaders": "node scripts/validate_shader.js"
   },

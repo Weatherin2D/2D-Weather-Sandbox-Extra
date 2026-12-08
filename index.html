@@ -1628,6 +1628,13 @@
                             12000 m are not optimized and may be buggy!</i></td>
                 </tr>
             </table>
+            <label style="display:block; margin: 10px 0 4px;">
+                <input type="checkbox" id="resizeSaveResolution" />
+                Resize a loaded save to the resolution and height above
+            </label>
+            <small style="display:block; max-width: 720px; margin-bottom: 12px; opacity:0.85;">
+                Resamples the saved weather and terrain instead of starting over. Simulation height sets the top altitude; leave unchecked to load the save unchanged.
+            </small>
             <input type="button" id="mpCreateSimBtn" value="Create New Simulation" onclick="loadData()" />
             <div id="homeStartupPresets" class="home-startup-presets">
                 <button type="button" id="homeUltraRealisticBtn" class="home-preset-btn" aria-pressed="true">Photorealistic display: ON</button>
