@@ -73,27 +73,25 @@ void main()
     float precip = max(water[PRECIPITATION], 0.0);
     float cloud = max(water[CLOUD], 0.0);
     float massFb = max(feedback[0], 0.0);
-    float vaporFb = feedback[2]; // evaporation (often negative cooling path) — use magnitude of drying
-    float snowDep = precip * (1.0 - smoothstep(-1.0, 1.0, tC));
+    float vaporFb = feedback[2];
+    float iceFraction = max(clamp(sizes.b, 0.0, 1.0), 1.0 - smoothstep(-1.0, 1.0, tC));
+    float hailFraction = clamp(sizes.a, 0.0, 1.0);
+    float snowDep = precip * iceFraction;
     float hailMm = max(sizes.r, 0.0);
     float rh = relativeHumd(realTemp, water[TOTAL]);
 
     float precipSignal = max(precip, massFb * 0.5);
     int kind = 0;
 
-    if (precipSignal > 0.08 || cloud > 0.35) {
-      // Hail: large hail size or heavy ice / cold precip aloft
-      if (hailMm > 5.0 || (tC < -5.0 && precipSignal > 1.2 && snowDep > 0.15)) {
+    if (precipSignal > 0.02) {
+      if (hailMm > 5.0 || hailFraction > 0.6) {
         kind = 3;
-      } else if (tC < 0.0 && (precipSignal > 0.08 || snowDep > 0.05)) {
+      } else if (rh < 0.75 || (rh < 0.85 && vaporFb > 0.02)) {
+        kind = 4;
+      } else if (iceFraction > 0.5 && snowDep > 0.02) {
         kind = 2; // snow
-      } else if (precipSignal > 0.08 && rh < 0.85 && vaporFb < -0.02) {
-        // Precip present but evaporating into dry air → virga
-        kind = 4;
-      } else if (precipSignal > 0.08 || (cloud > 0.5 && tC >= 0.0)) {
+      } else if (precipSignal > 0.02) {
         kind = 1; // rain
-      } else if (precip > 0.02 && rh < 0.7) {
-        kind = 4;
       }
     }
 

@@ -68,7 +68,6 @@ void main()
   float cellHeightComp = 300.0 / max(resolution.y, 1.0);
   float precip = max(water[PRECIPITATION], 0.0);
   float cloud = max(water[CLOUD], 0.0);
-  intensityOut = vec4(precip * snowFraction * 10.0, precip * 10.0, 0.0, 1.0); // concentration-based diagnostics, not particle diameters
 
   float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
   float onsetWidth = max(threshold * 0.5, 0.05);
@@ -79,6 +78,28 @@ void main()
   float cloudDepthSupport = min(cloud, min(min(cloudAbove, cloudBelow), min(cloudAbove2, cloudBelow2)));
   float cloudDepthGate = smoothstep(threshold, threshold + onsetWidth, cloudDepthSupport);
   float precipitableCloud = max(cloud - threshold, 0.0) * cloudDepthGate;
+
+  float liquidFraction = 1.0 - snowFraction;
+  float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
+  float particleMass = precip / particleNumberDensity;
+  float particleAspect = mix(1.12, 1.38, liquidFraction);
+  float particleDiameterMm = precip > 0.001
+    ? clamp(16.0 * pow(particleMass, 1.0 / 3.0) * particleAspect, 0.0, 100.0)
+    : 0.0;
+
+  float coldMixedPhase = smoothstep(8.0, 14.0, -tempC)
+    * (1.0 - smoothstep(20.0, 28.0, -tempC));
+  float hailUpdraft = smoothstep(0.005, 0.025, max(base[VY], 0.0));
+  float hailCloud = smoothstep(threshold + onsetWidth, threshold + onsetWidth * 3.0, cloudDepthSupport);
+  float hailPrecip = smoothstep(0.15, 0.8, precip);
+  float hailFraction = coldMixedPhase * hailUpdraft * hailCloud * hailPrecip;
+  float hailNumberDensity = mix(250.0, 30.0, hailFraction);
+  float hailMass = precip * snowFraction * hailFraction;
+  float hailDiameterMm = hailMass > 0.001
+    ? clamp(16.0 * pow(hailMass / hailNumberDensity, 1.0 / 3.0) * 1.12, 0.0, 100.0)
+    : 0.0;
+  intensityOut = vec4(hailDiameterMm, particleDiameterMm, snowFraction, hailFraction);
+
   float spawn = precipitableCloud * max(spawnChanceMult, 0.0) * 15.0 * cellHeightComp * stepScale;
   float surfaceArea = pow(max(precip, 0.0), 1.0 / 3.0);
   float growthRate = max(map_range(realTemp, CtoK(0.0), CtoK(-30.0), growthRate0C, growthRate_30C), growthRate0C);

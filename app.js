@@ -4760,8 +4760,8 @@ function fillOverlayColumnSample(out, baseAll, waterAll, wallAll, chargeAll, sx,
 }
 
 const DROPLET_VIEW_CONFIGS = [
-  { mode: 'DISP_HAIL_SIZE',     scaleId: 'hailSize',     label: 'Frozen Precipitation', unit: 'model', channel: 0, min: 0, max: 100 },
-  { mode: 'DISP_DROPLET_SIZE',  scaleId: 'dropletSize',  label: 'Precipitation Intensity', unit: 'model', channel: 1, min: 0, max: 100 },
+  { mode: 'DISP_HAIL_SIZE',     scaleId: 'hailSize',     label: 'Hail Size',     unit: 'mm', channel: 0, min: 0, max: 100 },
+  { mode: 'DISP_DROPLET_SIZE',  scaleId: 'dropletSize',  label: 'Droplet Size', unit: 'mm', channel: 1, min: 0, max: 100 },
 ];
 
 function isDropletSizeDisplayMode(mode)
@@ -14092,8 +14092,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         'Air Quality' : 'DISP_AIRQUALITY',
         'Temperature Change' : 'DISP_TEMPERATURE_CHANGE',
         'Charge' : 'DISP_CHARGE',
-        'Frozen Precipitation' : 'DISP_HAIL_SIZE',
-        'Precipitation Intensity' : 'DISP_DROPLET_SIZE',
+        'Hail Size' : 'DISP_HAIL_SIZE',
+        'Droplet Size' : 'DISP_DROPLET_SIZE',
         'Radar Imagery' : 'DISP_RADAR',
         'Composite Radar' : 'DISP_RADAR_COMPOSITE',
         'World Radar' : 'DISP_RADAR_WORLD',
@@ -22740,6 +22740,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   lightFrameBuff_0 = gl.createFramebuffer();
   const lightFrameBuff_1 = gl.createFramebuffer();
   const precipitationFeedbackFrameBuff = gl.createFramebuffer();
+  const precipitationFeedbackClearValue = new Float32Array(4);
   const lightningDataFrameBuff = gl.createFramebuffer();
   const radarFrameBuff = gl.createFramebuffer();
   window.frameBuff_1 = frameBuff_1;
@@ -23590,8 +23591,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     { id: 'radarQpe',          name: 'Radar QPE',          col:55, stops: 33, interpolate: false },
     { id: 'radarVil',          name: 'Radar VIL',          col:56, stops: 33, interpolate: false },
     { id: 'radarAccum',        name: 'Radar Accumulation', col:57, stops: 33, interpolate: false },
-    { id: 'hailSize',          name: 'Frozen Precipitation', col:58, stops: 33, interpolate: true },
-    { id: 'dropletSize',       name: 'Precipitation Intensity', col:59, stops: 33, interpolate: true },
+    { id: 'hailSize',          name: 'Hail Size',            col:58, stops: 33, interpolate: true },
+    { id: 'dropletSize',       name: 'Droplet Size',         col:59, stops: 33, interpolate: true },
     { id: 'thetae',            name: 'Equivalent Potential Temp', col:63, stops: 33, interpolate: true },
     { id: 'coldPool',          name: 'Cold Pool',          col:64, stops: 33, interpolate: false },
     { id: 'dewpoint',          name: 'Dewpoint',           col:65, stops: 33, interpolate: true },
@@ -24529,8 +24530,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
           <button class="cse-offset-btn" id="cse-view-temp">Temperature</button>
           <button class="cse-offset-btn" id="cse-view-cape">CAPE</button>
           <button class="cse-offset-btn" id="cse-view-lt-hotspots">Lt Hotspots</button>
-          <button class="cse-offset-btn" id="cse-view-hail-size">Frozen Precipitation</button>
-          <button class="cse-offset-btn" id="cse-view-droplet-size">Precipitation Intensity</button>
+          <button class="cse-offset-btn" id="cse-view-hail-size">Hail Size</button>
+          <button class="cse-offset-btn" id="cse-view-droplet-size">Droplet Size</button>
         </div>
         <div class="cse-stops" id="cse-stops"></div>
         <div class="cse-divider"></div>
@@ -32709,7 +32710,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, precipitationFeedbackFrameBuff);
             gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
-            gl.clear(gl.COLOR_BUFFER_BIT);         // clear precipitation feedback
+            gl.clearBufferfv(gl.COLOR, 0, precipitationFeedbackClearValue);
+            gl.clearBufferfv(gl.COLOR, 1, precipitationFeedbackClearValue);
             precipFeedbackReadyForRadar = false;
 
             if (shouldRunPrecipitationThisIteration(i)) {
