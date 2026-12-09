@@ -71,7 +71,14 @@ void main()
   intensityOut = vec4(precip * snowFraction * 10.0, precip * 10.0, 0.0, 1.0); // concentration-based diagnostics, not particle diameters
 
   float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
-  float precipitableCloud = max(cloud - threshold, 0.0);
+  float onsetWidth = max(threshold * 0.5, 0.05);
+  float cloudAbove = texture(waterTex, texCoordX0Yp)[CLOUD];
+  float cloudBelow = texture(waterTex, texCoord - vec2(0.0, texelSize.y))[CLOUD];
+  float cloudAbove2 = texture(waterTex, texCoord + vec2(0.0, 2.0 * texelSize.y))[CLOUD];
+  float cloudBelow2 = texture(waterTex, texCoord - vec2(0.0, 2.0 * texelSize.y))[CLOUD];
+  float cloudDepthSupport = min(cloud, min(min(cloudAbove, cloudBelow), min(cloudAbove2, cloudBelow2)));
+  float cloudDepthGate = smoothstep(threshold, threshold + onsetWidth, cloudDepthSupport);
+  float precipitableCloud = max(cloud - threshold, 0.0) * cloudDepthGate;
   float spawn = precipitableCloud * max(spawnChanceMult, 0.0) * 15.0 * cellHeightComp * stepScale;
   float surfaceArea = pow(max(precip, 0.0), 1.0 / 3.0);
   float growthRate = max(map_range(realTemp, CtoK(0.0), CtoK(-30.0), growthRate0C, growthRate_30C), growthRate0C);

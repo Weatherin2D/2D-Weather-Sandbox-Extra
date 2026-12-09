@@ -13955,7 +13955,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'aboveZeroThreshold'), guiControls.aboveZeroThreshold);
         uploadPrecipitationFluidSettings();
       })
-      .name('Precipitation Threshold +°C');
+      .name('Cloud Water Threshold >0°C');
 
     precipitation_folder.add(guiControls, 'subZeroThreshold', 0.0, 1.0, 0.001)
       .onChange(function() {
@@ -13963,7 +13963,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'subZeroThreshold'), guiControls.subZeroThreshold);
         uploadPrecipitationFluidSettings();
       })
-      .name('Precipitation Threshold -°C');
+      .name('Cloud Water Threshold <0°C');
 
     precipitation_folder.add(guiControls, 'rainfallAmountMult', 0.0, 5.0, 0.05)
       .onChange(uploadLandRateUniforms)
