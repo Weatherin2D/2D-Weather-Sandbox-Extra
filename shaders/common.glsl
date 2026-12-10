@@ -128,8 +128,8 @@ float precipitationTerminalVelocityScale(float diameterMm, float snowFraction,
   float phaseVelocity = mix(rainVelocity, snowVelocity, clamp(snowFraction, 0.0, 1.0));
   float terminalVelocity = mix(phaseVelocity, hailTerminalVelocityMs(hailDiameterMm),
                                clamp(hailFraction, 0.0, 1.0));
-  // Keep the existing fallSpeed control calibrated to sub-millimeter rain.
-  return terminalVelocity / max(rainTerminalVelocityMs(0.25), 0.1);
+  // Keep the existing fallSpeed control calibrated to a 2 mm reference drop.
+  return terminalVelocity / max(rainTerminalVelocityMs(2.0), 0.1);
 }
 
 #define WATER_MARKER_LAND 1001.0
