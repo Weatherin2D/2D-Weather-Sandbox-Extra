@@ -96,12 +96,22 @@ precision highp isampler2D;
 #define RAIN_FREQ 3          // rain-occurrence frequency (0–1) stored negated in the land cell directly below the surface (reuses SNOW channel)
 #define SALINITY 1           // salinity ppt on water & ice surface only (reuses CLOUD channel)
 
+float precipitationParticleDiameterMm(float precipitation, float liquidFraction)
+{
+  if (precipitation <= 0.0)
+    return 0.0;
+  float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
+  float particleAspect = mix(1.12, 1.38, liquidFraction);
+  return clamp(16.0 * pow(precipitation / particleNumberDensity, 1.0 / 3.0)
+    * particleAspect, 0.0, 100.0);
+}
+
 float rainTerminalVelocityMs(float diameterMm)
 {
   float diameter = max(diameterMm, 0.0);
-  if (diameter < 0.1)
-    return 0.25 * pow(diameter / 0.1, 2.0);
-  return clamp(9.65 - 10.3 * exp(-0.6 * diameter), 0.0, 9.65);
+  float smallDropVelocity = 0.25 * pow(diameter / 0.1, 2.0);
+  float rainFitVelocity = clamp(9.65 - 10.3 * exp(-0.6 * diameter), 0.0, 9.65);
+  return mix(smallDropVelocity, rainFitVelocity, smoothstep(0.1, 0.2, diameter));
 }
 
 float hailTerminalVelocityMs(float diameterMm)
@@ -118,7 +128,8 @@ float precipitationTerminalVelocityScale(float diameterMm, float snowFraction,
   float phaseVelocity = mix(rainVelocity, snowVelocity, clamp(snowFraction, 0.0, 1.0));
   float terminalVelocity = mix(phaseVelocity, hailTerminalVelocityMs(hailDiameterMm),
                                clamp(hailFraction, 0.0, 1.0));
-  return terminalVelocity / max(rainTerminalVelocityMs(2.0), 0.1);
+  // Keep the existing fallSpeed control calibrated to sub-millimeter rain.
+  return terminalVelocity / max(rainTerminalVelocityMs(0.25), 0.1);
 }
 
 #define WATER_MARKER_LAND 1001.0

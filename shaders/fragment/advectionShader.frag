@@ -137,14 +137,21 @@ void main()
     base[PRESSURE] = bilerpWall(baseTex, wallTex, fragCoord - velAtP)[PRESSURE];
     base[TEMPERATURE] = bilerpWall(baseTex, wallTex, fragCoord - velAtP)[TEMPERATURE];
 
-    water.xyw = bilerpWall(waterTex, wallTex, fragCoord - velAtP).xyw; // centered (water.w = dust)
+    vec4 advectedWater = bilerpWall(waterTex, wallTex, fragCoord - velAtP);
+    water.xyw = advectedWater.xyw; // centered (water.w = dust)
 
     float precipTempC = KtoC(potentialToRealT(base[TEMPERATURE]));
     float snowFraction = 1.0 - smoothstep(-1.0, 1.0, precipTempC);
     float cellHeightComp = 300.0 / max(resolution.y, 1.0);
     vec4 precipSizePhase = bilerpWall(dropletSizeTex, wallTex, fragCoord - velAtP);
+    float liquidFraction = 1.0 - snowFraction;
+    float sourcePrecip = max(advectedWater[PRECIPITATION], 0.0);
+    float inferredDiameterMm = precipitationParticleDiameterMm(sourcePrecip, liquidFraction);
+    float particleDiameterMm = precipSizePhase.g > 0.0
+      ? precipSizePhase.g
+      : inferredDiameterMm;
     float fallVelocityScale = precipitationTerminalVelocityScale(
-      precipSizePhase.g, snowFraction, precipitationSnowDensity,
+      particleDiameterMm, snowFraction, precipitationSnowDensity,
       precipSizePhase.r, precipSizePhase.a);
     float fallOffset = max(precipitationFallSpeed, 0.0) * 150.0 * cellHeightComp
       * fallVelocityScale;

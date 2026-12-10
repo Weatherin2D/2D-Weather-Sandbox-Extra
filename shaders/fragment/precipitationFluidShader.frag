@@ -51,12 +51,9 @@ void main()
       float snowFraction = 1.0 - smoothstep(-1.0, 1.0, tempC);
       float cellHeightComp = 300.0 / max(resolution.y, 1.0);
       float liquidFraction = 1.0 - snowFraction;
-      float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
-      float particleAspect = mix(1.12, 1.38, liquidFraction);
       float precipAbove = max(waterAbove[PRECIPITATION], 0.0);
       float particleDiameterMm = precipAbove > 0.001
-        ? clamp(16.0 * pow(precipAbove / particleNumberDensity, 1.0 / 3.0)
-          * particleAspect, 0.0, 100.0)
+        ? precipitationParticleDiameterMm(precipAbove, liquidFraction)
         : 0.0;
       float fallVelocityScale = precipitationTerminalVelocityScale(
         particleDiameterMm, snowFraction, snowDensity, 0.0, 0.0);
@@ -100,11 +97,8 @@ void main()
   float warmRainMaturity = clamp(cloudExcess / max(threshold, 0.1), 0.0, 1.0);
   float precipitableCloud = cloudExcess * mix(1.0, warmRainMaturity, liquidFraction) * cloudDepthGate;
 
-  float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
-  float particleMass = precip / particleNumberDensity;
-  float particleAspect = mix(1.12, 1.38, liquidFraction);
   float particleDiameterMm = precip > 0.001
-    ? clamp(16.0 * pow(particleMass, 1.0 / 3.0) * particleAspect, 0.0, 100.0)
+    ? precipitationParticleDiameterMm(precip, liquidFraction)
     : 0.0;
 
   float coldMixedPhase = smoothstep(8.0, 14.0, -tempC)
