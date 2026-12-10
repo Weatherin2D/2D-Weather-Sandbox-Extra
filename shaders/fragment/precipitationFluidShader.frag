@@ -69,6 +69,7 @@ void main()
   float cellHeightComp = 300.0 / max(resolution.y, 1.0);
   float precip = max(water[PRECIPITATION], 0.0);
   float cloud = max(water[CLOUD], 0.0);
+  float liquidFraction = 1.0 - snowFraction;
 
   float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
   float onsetWidth = max(threshold * 0.5, 0.05);
@@ -85,9 +86,10 @@ void main()
     min(min(cloudAbove2, cloudBelow2), min(min(cloudAbove3, cloudBelow3), min(cloudAbove4, cloudBelow4)))));
   float cloudLayerInBounds = step(cloudSampleStep * 4.0, min(texCoord.y, 1.0 - texCoord.y));
   float cloudDepthGate = smoothstep(threshold, threshold + onsetWidth, cloudDepthSupport) * cloudLayerInBounds;
-  float precipitableCloud = max(cloud - threshold, 0.0) * cloudDepthGate;
+  float cloudExcess = max(cloud - threshold, 0.0);
+  float warmRainMaturity = clamp(cloudExcess / max(threshold, 0.1), 0.0, 1.0);
+  float precipitableCloud = cloudExcess * mix(1.0, warmRainMaturity, liquidFraction) * cloudDepthGate;
 
-  float liquidFraction = 1.0 - snowFraction;
   float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
   float particleMass = precip / particleNumberDensity;
   float particleAspect = mix(1.12, 1.38, liquidFraction);

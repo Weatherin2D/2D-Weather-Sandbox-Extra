@@ -586,7 +586,7 @@ const guiControls_default = {
   cloudEvaporationRate : 0.08,
   waterWeight : 0.18,       // 0.25 / was 0.50 — lighter loading so updrafts sustain
   inactiveDroplets : 0,
-  aboveZeroThreshold : 1.0, // PRECIPITATION
+  aboveZeroThreshold : 1.5,
   subZeroThreshold : 0.5,
   spawnChance : 0.00005,
   snowDensity : 0.2,        // 0.3
@@ -13365,6 +13365,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       if (guiControls[key] === undefined)
         guiControls[key] = guiControls_default[key];
     }
+    if (guiControls.aboveZeroThreshold === 1.0) // migrate the old warm-cloud default
+      guiControls.aboveZeroThreshold = guiControls_default.aboveZeroThreshold;
     if (guiControls.subZeroThreshold === 0.005) // migrate the old cold-cloud default
       guiControls.subZeroThreshold = guiControls_default.subZeroThreshold;
 
@@ -13888,6 +13890,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapHeat'), guiControls.evapHeat);
         gl.useProgram(boundaryProgram);
         gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'evapHeat'), guiControls.evapHeat);
+        uploadPrecipitationFluidSettings();
       })
       .name('Evaporation Heat');
     water_folder.add(guiControls, 'meltingHeat', 0.0, 5.0, 0.1)
@@ -13897,6 +13900,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'meltingHeat'), guiControls.meltingHeat);
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingHeat'), guiControls.meltingHeat);
+        uploadPrecipitationFluidSettings();
       })
       .name('Melting Heat');
     water_folder.add(guiControls, 'condensationRate', 0.00001, 0.020, 0.001)

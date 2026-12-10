@@ -262,7 +262,7 @@ const ControlHelp = (function() {
     condensationRate: 'How quickly excess vapor condenses into cloud water.',
     cloudEvaporationRate: 'How quickly cloud water evaporates when the air is undersaturated. Lower = softer cloud edges.',
     waterWeight: 'Weight of cloud water on dynamics — higher values make clouds sink more.',
-    aboveZeroThreshold: 'Minimum cloud water for warm-rain formation. The threshold must persist through at least 1.2 km of cloud depth before precipitation can form.',
+    aboveZeroThreshold: 'Minimum cloud water for warm-rain formation. Warm-rain conversion ramps nonlinearly above this threshold and requires at least 1.2 km of supporting cloud depth.',
     subZeroThreshold: 'Minimum cloud water for snow formation below 0°C. The threshold must persist through at least 1.2 km of cloud depth before precipitation can form.',
     spawnChance: 'Rate at which cloud water converts into grid-based precipitation after the cloud-water and cloud-depth thresholds are met.',
     snowDensity: 'Snowfall terminal speed relative to rain.',
