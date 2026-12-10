@@ -314,6 +314,8 @@ float vegetationInfluence(int veg) { return grassBiomass(veg) * 0.38 + forestBio
 // Precipitation deposition
 #define RAIN_DEPOSITION 0
 #define SNOW_DEPOSITION 1
+#define PRECIPITATION_GAIN 0
+#define PRECIPITATION_EVAPORATION 1
 
 
 // Universal Functions

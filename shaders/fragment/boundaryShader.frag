@@ -171,6 +171,7 @@ void main()
   smoke = texture(smokeTex, texCoord).r;
 
   vec4 precipFeedback = texture(precipFeedbackTex, texCoord);
+  vec2 precipDeposition = texture(precipDepositionTex, texCoord).xy;
 
   vec4 sunCol = sampleSunColumn(sunColumnTex, texCoord.x);
   float colSunAngle = sunCol.g;
@@ -206,14 +207,11 @@ void main()
     base[TEMPERATURE] += precipFeedback[HEAT]; // rain cools air and riming heats air
 
 
-    float precipCoalescence = max(-precipFeedback[VAPOR], 0.); // how much cloud water turns into rain
+    float precipCoalescence = max(precipDeposition[PRECIPITATION_GAIN], 0.);
+    float precipEvaporation = max(precipDeposition[PRECIPITATION_EVAPORATION], 0.);
 
-    water[CLOUD] -= precipCoalescence;
-    water[TOTAL] -= precipCoalescence;
-
-    float precipEvaporation = max(precipFeedback[VAPOR], 0.);
-
-    water[TOTAL] += precipEvaporation; // evaporating rain adds water vapor to air
+    water[CLOUD] = max(water[CLOUD] - precipCoalescence, 0.0);
+    water[TOTAL] = max(water[TOTAL] - precipCoalescence + precipEvaporation, 0.0);
 
 
     //  0.004 for rain visualisation
@@ -607,8 +605,6 @@ void main()
     } else if (wall[VERT_DISTANCE] == 0) { // at/in surface layer
 
       vec4 waterX0Yp = texture(waterTex, texCoordX0Yp);
-
-      vec2 precipDeposition = texture(precipDepositionTex, texCoord).xy;
 
       vec4 lightAboveSurface = texture(lightTex, texCoordX0Yp); // sample cell above surface
 

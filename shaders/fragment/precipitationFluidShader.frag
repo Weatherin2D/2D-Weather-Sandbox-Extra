@@ -137,5 +137,7 @@ void main()
     + (freezing - melting) * meltingHeat
     - evaporation * (evapHeat + snowFraction * meltingHeat);
   feedbackOut[VAPOR] = evaporation - precipitationGain;
+  depositionOut[PRECIPITATION_GAIN] = precipitationGain;
+  depositionOut[PRECIPITATION_EVAPORATION] = evaporation;
   feedbackOut.a = precipitationGain - evaporation - surfaceRemoval; // boundary integrates this scalar-mass delta
 }
