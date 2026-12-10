@@ -10,6 +10,8 @@ in vec2 texCoordX0Yp;
 uniform sampler2D baseTex;
 uniform sampler2D waterTex;
 uniform isampler2D wallTex;
+uniform sampler2D previousSizePhaseTex;
+uniform bool phaseHistoryValid;
 
 uniform vec2 resolution;
 uniform vec2 texelSize;
@@ -77,6 +79,10 @@ void main()
   float precip = max(water[PRECIPITATION], 0.0);
   float cloud = max(water[CLOUD], 0.0);
   float liquidFraction = 1.0 - snowFraction;
+  float previousSnowFraction = phaseHistoryValid
+    ? clamp(texture(previousSizePhaseTex, texCoord).b, 0.0, 1.0)
+    : 0.0;
+  float surfaceArea = pow(max(precip, 0.0), 1.0 / 3.0);
 
   float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
   float onsetWidth = max(threshold * 0.5, 0.05);
@@ -112,20 +118,24 @@ void main()
   float hailDiameterMm = hailMass > 0.001
     ? clamp(16.0 * pow(hailMass / hailNumberDensity, 1.0 / 3.0) * 1.12, 0.0, 100.0)
     : 0.0;
-  intensityOut = vec4(hailDiameterMm, particleDiameterMm, snowFraction, hailFraction);
 
   float spawn = precipitableCloud * max(spawnChanceMult, 0.0) * 15.0 * cellHeightComp * stepScale;
-  float surfaceArea = pow(max(precip, 0.0), 1.0 / 3.0);
   float growthRate = max(map_range(realTemp, CtoK(0.0), CtoK(-30.0), growthRate0C, growthRate_30C), growthRate0C);
   float growth = precipitableCloud * growthRate * surfaceArea * cellHeightComp * stepScale;
   float precipitationGain = min(precipitableCloud, max(spawn + growth, 0.0));
 
-  float freezing = tempC < 0.0
-    ? precip * min(-tempC * max(freezingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)
+  float targetPhaseChange = snowFraction - previousSnowFraction;
+  float freezingFraction = tempC < 0.0
+    ? min(-tempC * max(freezingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)
     : 0.0;
-  float melting = tempC > 0.0
-    ? precip * min(tempC * max(meltingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)
+  float meltingFraction = tempC > 0.0
+    ? min(tempC * max(meltingRate, 0.0) * surfaceArea * cellHeightComp * stepScale, 1.0)
     : 0.0;
+  float phaseChange = targetPhaseChange > 0.0
+    ? min(targetPhaseChange, freezingFraction)
+    : -min(-targetPhaseChange, meltingFraction);
+  float freezing = precip * max(phaseChange, 0.0);
+  float melting = precip * max(-phaseChange, 0.0);
 
   float saturationCapacity = max(maxWater(realTemp) - water[TOTAL], 0.0);
   float evaporation = min(precip,
@@ -139,6 +149,14 @@ void main()
       * fallVelocityScale;
     surfaceRemoval = precip * clamp(fallOffset * 12.2 * stepScale, 0.01, 1.0);
   }
+
+  float precipitationAfterGain = precip + precipitationGain;
+  float iceAfterGain = precip * clamp(previousSnowFraction + phaseChange, 0.0, 1.0)
+    + precipitationGain * snowFraction;
+  float nextSnowFraction = precipitationAfterGain > 0.0
+    ? clamp(iceAfterGain / precipitationAfterGain, 0.0, 1.0)
+    : 0.0;
+  intensityOut = vec4(hailDiameterMm, particleDiameterMm, nextSnowFraction, hailFraction);
 
   feedbackOut[MASS] = precip;
   feedbackOut[HEAT] = (precipitationGain * snowFraction * meltingHeat)

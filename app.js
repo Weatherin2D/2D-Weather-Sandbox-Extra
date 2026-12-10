@@ -22643,6 +22643,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const chargeTexture_0 = gl.createTexture();
   const chargeTexture_1 = gl.createTexture();
   const dropletSizeTexture = gl.createTexture();
+  const precipitationPhaseHistoryTexture = gl.createTexture();
+  let precipitationPhaseHistoryValid = false;
   const vortForceTexture = gl.createTexture();
 
   const lightTexture_0 = gl.createTexture();
@@ -22768,9 +22770,21 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       throw new Error('WebGL context lost while allocating ' + sim_res_x + '×' + sim_res_y + ' textures.');
   }
 
+  function resetPrecipitationPhaseHistory()
+  {
+    gl.bindTexture(gl.TEXTURE_2D, precipitationPhaseHistoryTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, sim_res_x, sim_res_y, 0, gl.RGBA, gl.FLOAT,
+                  null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    precipitationPhaseHistoryValid = false;
+  }
+
   // Set up Textures
   async function setupTextures()
   {
+    resetPrecipitationPhaseHistory();
+
     gl.bindTexture(gl.TEXTURE_2D, baseTexture_0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, sim_res_x, sim_res_y, 0, gl.RGBA, gl.FLOAT, initialBaseTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -22922,6 +22936,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, sim_res_x, sim_res_y, 0, gl.RED, gl.FLOAT, zeroSmoke);
     });
+
+    resetPrecipitationPhaseHistory();
 
     const zeroF32 = new Float32Array(4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, chargeFrameBuff_0);
@@ -26968,6 +26984,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const uloc_precipFluid_baseTex = gl.getUniformLocation(precipitationFluidProgram, 'baseTex');
   const uloc_precipFluid_waterTex = gl.getUniformLocation(precipitationFluidProgram, 'waterTex');
   const uloc_precipFluid_wallTex = gl.getUniformLocation(precipitationFluidProgram, 'wallTex');
+  const uloc_precipFluid_previousSizePhaseTex = gl.getUniformLocation(precipitationFluidProgram, 'previousSizePhaseTex');
+  const uloc_precipFluid_phaseHistoryValid = gl.getUniformLocation(precipitationFluidProgram, 'phaseHistoryValid');
   const uloc_precipFluid_texelSize = gl.getUniformLocation(precipitationFluidProgram, 'texelSize');
   const uloc_precipFluid_resolution = gl.getUniformLocation(precipitationFluidProgram, 'resolution');
   const uloc_precipFluid_simulationHeight = gl.getUniformLocation(precipitationFluidProgram, 'simulationHeight');
@@ -32745,6 +32763,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
               gl.uniform1i(uloc_precipFluid_baseTex, 0);
               gl.uniform1i(uloc_precipFluid_waterTex, 1);
               gl.uniform1i(uloc_precipFluid_wallTex, 2);
+              gl.uniform1i(uloc_precipFluid_previousSizePhaseTex, 3);
+              gl.uniform1i(uloc_precipFluid_phaseHistoryValid, precipitationPhaseHistoryValid ? 1 : 0);
               gl.uniform2f(uloc_precipFluid_texelSize, texelSizeX, texelSizeY);
               gl.uniform2f(uloc_precipFluid_resolution, sim_res_x, sim_res_y);
               gl.uniform1f(uloc_precipFluid_simulationHeight, sim_height);
@@ -32768,9 +32788,17 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
               gl.bindTexture(gl.TEXTURE_2D, waterTexture_1);
               gl.activeTexture(gl.TEXTURE2);
               gl.bindTexture(gl.TEXTURE_2D, wallTexture_1);
+              gl.activeTexture(gl.TEXTURE3);
+              gl.bindTexture(gl.TEXTURE_2D, precipitationPhaseHistoryTexture);
               gl.bindVertexArray(fluidVao);
               gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
               gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+              const previousReadBuffer = gl.getParameter(gl.READ_BUFFER);
+              gl.readBuffer(gl.COLOR_ATTACHMENT2);
+              gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, sim_res_x, sim_res_y);
+              gl.readBuffer(previousReadBuffer);
+              precipitationPhaseHistoryValid = true;
 
               precipFeedbackReadyForRadar = true;
               if (typeof cachedPrecipFeedbackTexture !== 'undefined' && cachedPrecipFeedbackTexture)
