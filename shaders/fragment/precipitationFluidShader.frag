@@ -13,6 +13,7 @@ uniform isampler2D wallTex;
 
 uniform vec2 resolution;
 uniform vec2 texelSize;
+uniform float simulationHeight;
 uniform float dryLapse;
 uniform float spawnChanceMult;
 uniform float aboveZeroThreshold;
@@ -71,12 +72,19 @@ void main()
 
   float threshold = mix(subZeroThreshold, aboveZeroThreshold, 1.0 - snowFraction);
   float onsetWidth = max(threshold * 0.5, 0.05);
-  float cloudAbove = texture(waterTex, texCoordX0Yp)[CLOUD];
-  float cloudBelow = texture(waterTex, texCoord - vec2(0.0, texelSize.y))[CLOUD];
-  float cloudAbove2 = texture(waterTex, texCoord + vec2(0.0, 2.0 * texelSize.y))[CLOUD];
-  float cloudBelow2 = texture(waterTex, texCoord - vec2(0.0, 2.0 * texelSize.y))[CLOUD];
-  float cloudDepthSupport = min(cloud, min(min(cloudAbove, cloudBelow), min(cloudAbove2, cloudBelow2)));
-  float cloudDepthGate = smoothstep(threshold, threshold + onsetWidth, cloudDepthSupport);
+  float cloudSampleStep = 1200.0 / max(simulationHeight, 1.0) / 8.0;
+  float cloudAbove = texture(waterTex, texCoord + vec2(0.0, cloudSampleStep))[CLOUD];
+  float cloudBelow = texture(waterTex, texCoord - vec2(0.0, cloudSampleStep))[CLOUD];
+  float cloudAbove2 = texture(waterTex, texCoord + vec2(0.0, 2.0 * cloudSampleStep))[CLOUD];
+  float cloudBelow2 = texture(waterTex, texCoord - vec2(0.0, 2.0 * cloudSampleStep))[CLOUD];
+  float cloudAbove3 = texture(waterTex, texCoord + vec2(0.0, 3.0 * cloudSampleStep))[CLOUD];
+  float cloudBelow3 = texture(waterTex, texCoord - vec2(0.0, 3.0 * cloudSampleStep))[CLOUD];
+  float cloudAbove4 = texture(waterTex, texCoord + vec2(0.0, 4.0 * cloudSampleStep))[CLOUD];
+  float cloudBelow4 = texture(waterTex, texCoord - vec2(0.0, 4.0 * cloudSampleStep))[CLOUD];
+  float cloudDepthSupport = min(cloud, min(min(cloudAbove, cloudBelow),
+    min(min(cloudAbove2, cloudBelow2), min(min(cloudAbove3, cloudBelow3), min(cloudAbove4, cloudBelow4)))));
+  float cloudLayerInBounds = step(cloudSampleStep * 4.0, min(texCoord.y, 1.0 - texCoord.y));
+  float cloudDepthGate = smoothstep(threshold, threshold + onsetWidth, cloudDepthSupport) * cloudLayerInBounds;
   float precipitableCloud = max(cloud - threshold, 0.0) * cloudDepthGate;
 
   float liquidFraction = 1.0 - snowFraction;

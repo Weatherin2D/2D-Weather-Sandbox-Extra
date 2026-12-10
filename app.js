@@ -587,7 +587,7 @@ const guiControls_default = {
   waterWeight : 0.18,       // 0.25 / was 0.50 — lighter loading so updrafts sustain
   inactiveDroplets : 0,
   aboveZeroThreshold : 1.0, // PRECIPITATION
-  subZeroThreshold : 0.005, // 0.01
+  subZeroThreshold : 0.5,
   spawnChance : 0.00005,
   snowDensity : 0.2,        // 0.3
   fallSpeed : 0.0003,
@@ -13232,6 +13232,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingRate'), guiControls.meltingRate);
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
     uploadPrecipitationFluidSettings();
+    gl.useProgram(precipitationProgram);
     // Lightning spawn uniforms: also uploaded each precip frame (ulocs may not exist yet here).
     gl.uniform1i(gl.getUniformLocation(precipitationProgram, 'lightningEnabled'),
       guiControls.enableLightning !== false ? 1 : 0);
@@ -13264,6 +13265,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'subZeroThreshold'), guiControls.subZeroThreshold);
     gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'snowDensity'), guiControls.snowDensity);
     gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'fallSpeed'), guiControls.fallSpeed);
+    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'simulationHeight'), sim_height);
     gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'stepScale'), guiControls.reducedPrecipitation ? 2.0 : 1.0);
     gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'growthRate0C'), guiControls.growthRate0C);
     gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'growthRate_30C'), guiControls.growthRate_30C);
@@ -13363,6 +13365,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       if (guiControls[key] === undefined)
         guiControls[key] = guiControls_default[key];
     }
+    if (guiControls.subZeroThreshold === 0.005) // migrate the old cold-cloud default
+      guiControls.subZeroThreshold = guiControls_default.subZeroThreshold;
 
     // Cold-start / reset only: apply Lightning V2 Enhanced Realistic.
     // When loading a save, keep serialized lightning (+ shared keys like performanceAutoScaling).
@@ -26956,6 +26960,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const uloc_precipFluid_wallTex = gl.getUniformLocation(precipitationFluidProgram, 'wallTex');
   const uloc_precipFluid_texelSize = gl.getUniformLocation(precipitationFluidProgram, 'texelSize');
   const uloc_precipFluid_resolution = gl.getUniformLocation(precipitationFluidProgram, 'resolution');
+  const uloc_precipFluid_simulationHeight = gl.getUniformLocation(precipitationFluidProgram, 'simulationHeight');
   const uloc_precipFluid_dryLapse = gl.getUniformLocation(precipitationFluidProgram, 'dryLapse');
   const uloc_precipFluid_spawnChance = gl.getUniformLocation(precipitationFluidProgram, 'spawnChanceMult');
   const uloc_precipFluid_aboveZeroThreshold = gl.getUniformLocation(precipitationFluidProgram, 'aboveZeroThreshold');
@@ -32722,6 +32727,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
               gl.uniform1i(uloc_precipFluid_wallTex, 2);
               gl.uniform2f(uloc_precipFluid_texelSize, texelSizeX, texelSizeY);
               gl.uniform2f(uloc_precipFluid_resolution, sim_res_x, sim_res_y);
+              gl.uniform1f(uloc_precipFluid_simulationHeight, sim_height);
               gl.uniform1f(uloc_precipFluid_dryLapse, dryLapse);
               gl.uniform1f(uloc_precipFluid_spawnChance, guiControls.spawnChance);
               gl.uniform1f(uloc_precipFluid_aboveZeroThreshold, guiControls.aboveZeroThreshold);
