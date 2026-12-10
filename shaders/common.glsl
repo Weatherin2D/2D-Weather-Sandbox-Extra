@@ -96,6 +96,31 @@ precision highp isampler2D;
 #define RAIN_FREQ 3          // rain-occurrence frequency (0–1) stored negated in the land cell directly below the surface (reuses SNOW channel)
 #define SALINITY 1           // salinity ppt on water & ice surface only (reuses CLOUD channel)
 
+float rainTerminalVelocityMs(float diameterMm)
+{
+  float diameter = max(diameterMm, 0.0);
+  if (diameter < 0.1)
+    return 0.25 * pow(diameter / 0.1, 2.0);
+  return clamp(9.65 - 10.3 * exp(-0.6 * diameter), 0.0, 9.65);
+}
+
+float hailTerminalVelocityMs(float diameterMm)
+{
+  return clamp(8.5 * pow(max(diameterMm, 0.0) / 10.0, 0.8), 2.0, 35.0);
+}
+
+float precipitationTerminalVelocityScale(float diameterMm, float snowFraction,
+                                         float snowDensity, float hailDiameterMm,
+                                         float hailFraction)
+{
+  float rainVelocity = rainTerminalVelocityMs(diameterMm);
+  float snowVelocity = rainVelocity * clamp(snowDensity, 0.05, 1.0);
+  float phaseVelocity = mix(rainVelocity, snowVelocity, clamp(snowFraction, 0.0, 1.0));
+  float terminalVelocity = mix(phaseVelocity, hailTerminalVelocityMs(hailDiameterMm),
+                               clamp(hailFraction, 0.0, 1.0));
+  return terminalVelocity / max(rainTerminalVelocityMs(2.0), 0.1);
+}
+
 #define WATER_MARKER_LAND 1001.0
 #define WATER_MARKER_SALT 1002.0
 #define WATER_MARKER_FRESH 1003.0

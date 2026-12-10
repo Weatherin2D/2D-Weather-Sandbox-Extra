@@ -18,6 +18,7 @@ uniform sampler2D baseTex;
 uniform sampler2D waterTex;
 uniform isampler2D wallTex;
 uniform sampler2D smokeTex;
+uniform sampler2D dropletSizeTex;
 
 uniform vec4 userInputValues; // xpos    Ypos     intensity     Brush Size
 
@@ -141,8 +142,12 @@ void main()
     float precipTempC = KtoC(potentialToRealT(base[TEMPERATURE]));
     float snowFraction = 1.0 - smoothstep(-1.0, 1.0, precipTempC);
     float cellHeightComp = 300.0 / max(resolution.y, 1.0);
+    vec4 precipSizePhase = bilerpWall(dropletSizeTex, wallTex, fragCoord - velAtP);
+    float fallVelocityScale = precipitationTerminalVelocityScale(
+      precipSizePhase.g, snowFraction, precipitationSnowDensity,
+      precipSizePhase.r, precipSizePhase.a);
     float fallOffset = max(precipitationFallSpeed, 0.0) * 150.0 * cellHeightComp
-      * mix(1.0, clamp(precipitationSnowDensity, 0.05, 1.0), snowFraction);
+      * fallVelocityScale;
     water[PRECIPITATION] = bilerpWall(waterTex, wallTex,
       fragCoord - velAtP + vec2(0.0, fallOffset))[PRECIPITATION];
 

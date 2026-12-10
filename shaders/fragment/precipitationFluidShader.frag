@@ -50,10 +50,20 @@ void main()
       float tempC = KtoC(potentialToRealT(baseAbove[TEMPERATURE], texCoordX0Yp.y));
       float snowFraction = 1.0 - smoothstep(-1.0, 1.0, tempC);
       float cellHeightComp = 300.0 / max(resolution.y, 1.0);
+      float liquidFraction = 1.0 - snowFraction;
+      float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
+      float particleAspect = mix(1.12, 1.38, liquidFraction);
+      float precipAbove = max(waterAbove[PRECIPITATION], 0.0);
+      float particleDiameterMm = precipAbove > 0.001
+        ? clamp(16.0 * pow(precipAbove / particleNumberDensity, 1.0 / 3.0)
+          * particleAspect, 0.0, 100.0)
+        : 0.0;
+      float fallVelocityScale = precipitationTerminalVelocityScale(
+        particleDiameterMm, snowFraction, snowDensity, 0.0, 0.0);
       float fallOffset = max(fallSpeed, 0.0) * 150.0 * cellHeightComp
-        * mix(1.0, clamp(snowDensity, 0.05, 1.0), snowFraction);
+        * fallVelocityScale;
       float surfaceFluxRate = clamp(fallOffset * 12.2 * stepScale, 0.01, 1.0);
-      float surfaceFlux = max(waterAbove[PRECIPITATION], 0.0) * surfaceFluxRate;
+      float surfaceFlux = precipAbove * surfaceFluxRate;
 
       depositionOut[RAIN_DEPOSITION] = surfaceFlux * (1.0 - snowFraction) * 0.5;
       depositionOut[SNOW_DEPOSITION] = surfaceFlux * snowFraction;
@@ -129,8 +139,10 @@ void main()
 
   float surfaceRemoval = 0.0;
   if (wall[VERT_DISTANCE] == 1) {
+    float fallVelocityScale = precipitationTerminalVelocityScale(
+      particleDiameterMm, snowFraction, snowDensity, hailDiameterMm, hailFraction);
     float fallOffset = max(fallSpeed, 0.0) * 150.0 * cellHeightComp
-      * mix(1.0, clamp(snowDensity, 0.05, 1.0), snowFraction);
+      * fallVelocityScale;
     surfaceRemoval = precip * clamp(fallOffset * 12.2 * stepScale, 0.01, 1.0);
   }
 
