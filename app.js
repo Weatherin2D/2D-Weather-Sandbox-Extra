@@ -586,8 +586,8 @@ const guiControls_default = {
   cloudEvaporationRate : 0.08,
   waterWeight : 0.18,       // 0.25 / was 0.50 — lighter loading so updrafts sustain
   inactiveDroplets : 0,
-  aboveZeroThreshold : 1.5,
-  subZeroThreshold : 0.5,
+  aboveZeroThreshold : 1.0,
+  subZeroThreshold : 0.005,
   spawnChance : 0.00005,
   snowDensity : 0.2,        // 0.3
   fallSpeed : 0.0003,
@@ -13242,19 +13242,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
     uploadPrecipitationFluidSettings();
     gl.useProgram(precipitationProgram);
-    // Lightning spawn uniforms: also uploaded each precip frame (ulocs may not exist yet here).
-    gl.uniform1i(gl.getUniformLocation(precipitationProgram, 'lightningEnabled'),
-      guiControls.enableLightning !== false ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningChanceMult'),
-      getPrecipLightningChanceMult());
-    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningMinItersSinceLast'),
-      getPrecipLightningMinIters());
-    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningCgWeight'),
-      Math.max(guiControls.cloudToGroundFrequency || 0, 0));
-    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningSpiderWeight'),
-      Math.max(guiControls.spiderLightningFrequency || 0, 0));
-    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningIcWeight'),
-      Math.max(guiControls.intracloudFrequency || 0, 0));
     gl.useProgram(postProcessingProgram);
     if (postProc_exposure_loc !== null) {
       gl.uniform1f(postProc_exposure_loc, guiControls.exposure);
@@ -13376,11 +13363,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       if (guiControls[key] === undefined)
         guiControls[key] = guiControls_default[key];
     }
-    if (guiControls.aboveZeroThreshold === 1.0) // migrate the old warm-cloud default
-      guiControls.aboveZeroThreshold = guiControls_default.aboveZeroThreshold;
-    if (guiControls.subZeroThreshold === 0.005) // migrate the old cold-cloud default
-      guiControls.subZeroThreshold = guiControls_default.subZeroThreshold;
-
     // Cold-start / reset only: apply Lightning V2 Enhanced Realistic.
     // When loading a save, keep serialized lightning (+ shared keys like performanceAutoScaling).
     const loadingFromSave = guiSettingsLoadPreserve
@@ -21561,7 +21543,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     srcVAO = even ? precipitationVao_0 : precipitationVao_1;
     destTF = even ? precipitationTF_1 : precipitationTF_0;
     destVAO = even ? precipitationVao_1 : precipitationVao_0;
-
     gl.useProgram(precipitationProgram);
     gl.uniform1f(uloc_precip_iterNum, iterNum);
     if (pollAsyncReadPixels(inactiveDropletReader, inactiveDropletScratch)) {
@@ -21570,20 +21551,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     }
     gl.uniform1f(uloc_precip_inactiveDroplets,
       guiControls.inactiveDroplets > 0 ? guiControls.inactiveDroplets : NUM_DROPLETS);
-    if (uloc_precip_lightningEnabled)
-      gl.uniform1i(uloc_precip_lightningEnabled, 0);
-    if (uloc_precip_userInputType)
-      gl.uniform1i(uloc_precip_userInputType, inputType === 5 ? inputType : -1);
-    if (uloc_precip_userInputValues) {
-      if (inputType === 5 && leftMousePressed)
-        gl.uniform4f(uloc_precip_userInputValues, brushPosXinSim, mouseYinSim,
-          brushIntensity, guiControls.brushSize * 0.5);
-      else
-        gl.uniform4f(uloc_precip_userInputValues, -2.0, -2.0, 0.0, 0.0);
-    }
-    if (uloc_precip_wrapHorizontally)
-      gl.uniform1i(uloc_precip_wrapHorizontally, guiControls.wrapHorizontally ? 1 : 0);
-
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -21595,8 +21562,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     gl.bindTexture(gl.TEXTURE_2D, lightningDataTexture);
     gl.bindVertexArray(srcVAO);
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, destTF);
-    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0,
-      destTF === precipitationTF_1 ? precipVertexBuffer_1 : precipVertexBuffer_0);
     gl.clearBufferfv(gl.COLOR, 2, precipitationFeedbackClearValue);
     gl.beginTransformFeedback(gl.POINTS);
     gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1 ]);
@@ -27112,16 +27077,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   // per-frame precipitation
   const uloc_precip_iterNum            = gl.getUniformLocation(precipitationProgram,     'iterNum');
   const uloc_precip_inactiveDroplets   = gl.getUniformLocation(precipitationProgram,     'inactiveDroplets');
-  const uloc_precip_enableLegacyParticleLightning = gl.getUniformLocation(precipitationProgram, 'enableLegacyParticleLightning');
-  const uloc_precip_lightningEnabled   = gl.getUniformLocation(precipitationProgram,     'lightningEnabled');
-  const uloc_precip_lightningChanceMult = gl.getUniformLocation(precipitationProgram,    'lightningChanceMult');
-  const uloc_precip_lightningCgWeight  = gl.getUniformLocation(precipitationProgram,     'lightningCgWeight');
-  const uloc_precip_lightningSpiderWeight = gl.getUniformLocation(precipitationProgram,  'lightningSpiderWeight');
-  const uloc_precip_lightningIcWeight  = gl.getUniformLocation(precipitationProgram,     'lightningIcWeight');
-  const uloc_precip_lightningMinIters  = gl.getUniformLocation(precipitationProgram,     'lightningMinItersSinceLast');
-  const uloc_precip_userInputValues    = gl.getUniformLocation(precipitationProgram,     'userInputValues');
-  const uloc_precip_userInputType      = gl.getUniformLocation(precipitationProgram,     'userInputType');
-  const uloc_precip_wrapHorizontally   = gl.getUniformLocation(precipitationProgram,     'wrapHorizontally');
   const uloc_precipFluid_baseTex = gl.getUniformLocation(precipitationFluidProgram, 'baseTex');
   const uloc_precipFluid_waterTex = gl.getUniformLocation(precipitationFluidProgram, 'waterTex');
   const uloc_precipFluid_wallTex = gl.getUniformLocation(precipitationFluidProgram, 'wallTex');
@@ -27144,22 +27099,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const uloc_precipFluid_evapRate = gl.getUniformLocation(precipitationFluidProgram, 'evapRate');
   const uloc_precipFluid_evapHeat = gl.getUniformLocation(precipitationFluidProgram, 'evapHeat');
   const uloc_precipFluid_meltingHeat = gl.getUniformLocation(precipitationFluidProgram, 'meltingHeat');
-
-  function uploadPrecipLightningSpawnUniforms()
-  {
-    if (uloc_precip_lightningEnabled)
-      gl.uniform1i(uloc_precip_lightningEnabled, guiControls.enableLightning !== false ? 1 : 0);
-    if (uloc_precip_lightningChanceMult)
-      gl.uniform1f(uloc_precip_lightningChanceMult, getPrecipLightningChanceMult());
-    if (uloc_precip_lightningMinIters)
-      gl.uniform1f(uloc_precip_lightningMinIters, getPrecipLightningMinIters());
-    if (uloc_precip_lightningCgWeight)
-      gl.uniform1f(uloc_precip_lightningCgWeight, Math.max(guiControls.cloudToGroundFrequency || 0, 0));
-    if (uloc_precip_lightningSpiderWeight)
-      gl.uniform1f(uloc_precip_lightningSpiderWeight, Math.max(guiControls.spiderLightningFrequency || 0, 0));
-    if (uloc_precip_lightningIcWeight)
-      gl.uniform1f(uloc_precip_lightningIcWeight, Math.max(guiControls.intracloudFrequency || 0, 0));
-  }
 
   // bloom blur
   const uloc_bloom_bloomTexture        = gl.getUniformLocation(bloomBlurProgram, 'bloomTexture');
