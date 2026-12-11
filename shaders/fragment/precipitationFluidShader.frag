@@ -37,6 +37,8 @@ layout(location = 2) out vec4 intensityOut;
 
 #include "common.glsl"
 
+const float precipitationPhaseTransitionHalfWidthC = 3.0;
+
 void main()
 {
   feedbackOut = vec4(0.0);
@@ -50,7 +52,8 @@ void main()
       vec4 baseAbove = texture(baseTex, texCoordX0Yp);
       vec4 waterAbove = texture(waterTex, texCoordX0Yp);
       float tempC = KtoC(potentialToRealT(baseAbove[TEMPERATURE], texCoordX0Yp.y));
-      float snowFraction = 1.0 - smoothstep(-1.0, 1.0, tempC);
+      float snowFraction = 1.0 - smoothstep(-precipitationPhaseTransitionHalfWidthC,
+        precipitationPhaseTransitionHalfWidthC, tempC);
       float cellHeightComp = 300.0 / max(resolution.y, 1.0);
       float liquidFraction = 1.0 - snowFraction;
       float precipAbove = max(waterAbove[PRECIPITATION], 0.0);
@@ -74,7 +77,8 @@ void main()
   vec4 water = texture(waterTex, texCoord);
   float realTemp = potentialToRealT(base[TEMPERATURE], texCoord.y);
   float tempC = KtoC(realTemp);
-  float snowFraction = 1.0 - smoothstep(-1.0, 1.0, tempC);
+  float snowFraction = 1.0 - smoothstep(-precipitationPhaseTransitionHalfWidthC,
+    precipitationPhaseTransitionHalfWidthC, tempC);
   float cellHeightComp = 300.0 / max(resolution.y, 1.0);
   float precip = max(water[PRECIPITATION], 0.0);
   float cloud = max(water[CLOUD], 0.0);
