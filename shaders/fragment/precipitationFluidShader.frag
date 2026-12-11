@@ -141,7 +141,8 @@ void main()
   float freezing = precip * max(phaseChange, 0.0);
   float melting = precip * max(-phaseChange, 0.0);
 
-  float saturationCapacity = max(maxWater(realTemp) - water[TOTAL], 0.0);
+  float waterVapor = max(water[TOTAL] - cloud, 0.0);
+  float saturationCapacity = max(maxWater(realTemp) - waterVapor, 0.0);
   float evaporation = min(precip,
     saturationCapacity * surfaceArea * max(evapRate, 0.0) * cellHeightComp * stepScale);
 
