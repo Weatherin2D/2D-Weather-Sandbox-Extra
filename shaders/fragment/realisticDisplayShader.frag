@@ -77,7 +77,6 @@ uniform vec3 rainShaftTint;
 uniform vec3 snowShaftTint;
 uniform float cloudLightResponse;
 uniform float cloudShadowStrength;
-uniform float shaftBacklight;
 uniform float cloudDensityScale;
 uniform float cloudOpacityMult;
 uniform float rainOpacityMult;
@@ -1025,7 +1024,6 @@ vec4 computeCloudSmokeColor(float cloudwater, float precip, float dustAmt, float
   float shaftBlueAmt = mix(0.28, 0.75, shaftDark);
   vec3 shaftCol = mix(shaftGrey, shaftBlue, shaftBlueAmt);
   shaftCol = mix(shaftCol, precipTint, clamp(lit, 0.0, 1.0) * 0.45 * (1.0 - shaftAmt));
-  shaftCol += precipTint * shaftBacklight * lit * shaftAmt * 0.28;
   float spec = pow(clamp(lit, 0.0, 1.0), 4.0) * shaftSpecular * shaftAmt;
   shaftCol += vec3(spec);
   // Lift precip vs cloud so shafts read thicker/brighter overall

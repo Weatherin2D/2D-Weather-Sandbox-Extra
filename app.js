@@ -23559,7 +23559,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       snowShaftTint : [ 0.75, 0.82, 0.95 ],
       cloudLightResponse : 1.0,
       cloudShadowStrength : 0.7,
-      shaftBacklight : 0.15,
       cloudDensityScale : 1.0,
       cloudOpacityMult : 1.0,
       rainOpacityMult : 1.35,
@@ -23627,7 +23626,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     u3('snowShaftTint', cr.snowShaftTint);
     u1('cloudLightResponse', cr.cloudLightResponse);
     u1('cloudShadowStrength', cr.cloudShadowStrength);
-    u1('shaftBacklight', cr.shaftBacklight);
     u1('cloudDensityScale', cr.cloudDensityScale);
     u1('cloudOpacityMult', cr.cloudOpacityMult);
     u1('rainOpacityMult', cr.rainOpacityMult);
