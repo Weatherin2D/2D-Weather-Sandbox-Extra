@@ -40,6 +40,7 @@ uniform float evapHeat;
 uniform float meltingHeat;
 uniform float precipitationFallSpeed;
 uniform float precipitationSnowDensity;
+uniform bool useFluidPrecipitation;
 uniform float condensationRate;
 uniform float cloudEvaporationRate;
 
@@ -140,23 +141,27 @@ void main()
     vec4 advectedWater = bilerpWall(waterTex, wallTex, fragCoord - velAtP);
     water.xyw = advectedWater.xyw; // centered (water.w = dust)
 
-    float precipTempC = KtoC(potentialToRealT(base[TEMPERATURE]));
-    float snowFraction = 1.0 - smoothstep(-1.0, 1.0, precipTempC);
-    float cellHeightComp = 300.0 / max(resolution.y, 1.0);
-    vec4 precipSizePhase = bilerpWall(dropletSizeTex, wallTex, fragCoord - velAtP);
-    float liquidFraction = 1.0 - snowFraction;
-    float sourcePrecip = max(advectedWater[PRECIPITATION], 0.0);
-    float inferredDiameterMm = precipitationParticleDiameterMm(sourcePrecip, liquidFraction);
-    float particleDiameterMm = precipSizePhase.g > 0.0
-      ? precipSizePhase.g
-      : inferredDiameterMm;
-    float fallVelocityScale = precipitationTerminalVelocityScale(
-      particleDiameterMm, snowFraction, precipitationSnowDensity,
-      precipSizePhase.r, precipSizePhase.a);
-    float fallOffset = max(precipitationFallSpeed, 0.0) * 150.0 * cellHeightComp
-      * fallVelocityScale;
-    water[PRECIPITATION] = bilerpWall(waterTex, wallTex,
-      fragCoord - velAtP + vec2(0.0, fallOffset))[PRECIPITATION];
+    if (useFluidPrecipitation) {
+      float precipTempC = KtoC(potentialToRealT(base[TEMPERATURE]));
+      float snowFraction = 1.0 - smoothstep(-1.0, 1.0, precipTempC);
+      float cellHeightComp = 300.0 / max(resolution.y, 1.0);
+      vec4 precipSizePhase = bilerpWall(dropletSizeTex, wallTex, fragCoord - velAtP);
+      float liquidFraction = 1.0 - snowFraction;
+      float sourcePrecip = max(advectedWater[PRECIPITATION], 0.0);
+      float inferredDiameterMm = precipitationParticleDiameterMm(sourcePrecip, liquidFraction);
+      float particleDiameterMm = precipSizePhase.g > 0.0
+        ? precipSizePhase.g
+        : inferredDiameterMm;
+      float fallVelocityScale = precipitationTerminalVelocityScale(
+        particleDiameterMm, snowFraction, precipitationSnowDensity,
+        precipSizePhase.r, precipSizePhase.a);
+      float fallOffset = max(precipitationFallSpeed, 0.0) * 150.0 * cellHeightComp
+        * fallVelocityScale;
+      water[PRECIPITATION] = bilerpWall(waterTex, wallTex,
+        fragCoord - velAtP + vec2(0.0, fallOffset))[PRECIPITATION];
+    } else {
+      water[PRECIPITATION] = 0.0;
+    }
 
     smoke = bilerpWall(smokeTex, wallTex, fragCoord - velAtP).r; // combustion smoke, same advection as dust
 
