@@ -266,7 +266,7 @@ const ControlHelp = (function() {
     subZeroThreshold: 'Minimum cloud water for snow formation below 0°C. Droplet mode uses this as its spawn threshold; fluid mode requires it through at least 1.2 km of cloud depth.',
     precipitationModel: 'Choose grid-based fluid precipitation or the original transform-feedback droplet simulation and physics.',
     spawnChance: 'Rate at which cloud water converts into precipitation after the cloud-water threshold is met. Droplet mode uses the original particle spawn chance; fluid mode also requires supporting cloud depth.',
-    showDrops: 'Show individual precipitation particles when the original droplet simulation is selected.',
+    showDrops: 'Show individual precipitation particles in droplet mode. Selecting that model enables this by default; turn it off to hide the particles.',
     snowDensity: 'Snowfall terminal speed relative to rain.',
     fallSpeed: 'Terminal fall speed scale for fluid precipitation and original droplet particles.',
     displayMode: 'Visualization mode — realistic view, raw fields, Air Pressure (hPa) with isobars and H/L centers, radar products, sounding maps (including forecast composites: initiation, storm mode, EHI/SCP), and more.',

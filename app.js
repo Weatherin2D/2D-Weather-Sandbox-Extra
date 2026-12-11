@@ -13955,6 +13955,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       'Original Droplet Particles': 'droplets',
     })
       .onChange(function() {
+        if (guiControls.precipitationModel === 'droplets')
+          guiControls.showDrops = true;
         resetPrecipitationPhaseHistory();
         guiControls.inactiveDroplets = NUM_DROPLETS;
         inactiveDropletSampleIter = iterNum - 60;
