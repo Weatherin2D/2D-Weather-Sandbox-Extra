@@ -586,8 +586,8 @@ const guiControls_default = {
   cloudEvaporationRate : 0.08,
   waterWeight : 0.18,       // 0.25 / was 0.50 — lighter loading so updrafts sustain
   inactiveDroplets : 0,
-  aboveZeroThreshold : 1.0,
-  subZeroThreshold : 0.005,
+  aboveZeroThreshold : 1.0, // PRECIPITATION
+  subZeroThreshold : 0.005, // 0.01
   spawnChance : 0.00005,
   snowDensity : 0.2,        // 0.3
   fallSpeed : 0.0003,
@@ -655,8 +655,6 @@ const guiControls_default = {
   graphFixedY : 0,
   realDewPoint : false, // show real dew point in graph, instead of dew point with cloud water included
   enablePrecipitation : true,
-  precipitationModel : 'fluid',
-  showDrops : false,
   enableRainbows : true,
   smoothClouds : true, // Hermite-smoothed cloud edges (original smoother look)
   paused : false,
@@ -938,9 +936,6 @@ function pollAsyncReadPixels(reader, dst)
 }
 
 var lightningSummaryReader = createAsyncPixelReader();
-var inactiveDropletReader = createAsyncPixelReader();
-var inactiveDropletScratch = new Float32Array(4);
-var inactiveDropletSampleIter = -1000;
 
 // Grow-only scratch for per-iteration CPU patch readbacks (avoids GC churn).
 var cpuPatchScratch = {};
@@ -4765,8 +4760,8 @@ function fillOverlayColumnSample(out, baseAll, waterAll, wallAll, chargeAll, sx,
 }
 
 const DROPLET_VIEW_CONFIGS = [
-  { mode: 'DISP_HAIL_SIZE',     scaleId: 'hailSize',     label: 'Hail Size',     unit: 'mm', channel: 0, min: 0, max: 100 },
-  { mode: 'DISP_DROPLET_SIZE',  scaleId: 'dropletSize',  label: 'Droplet Size', unit: 'mm', channel: 1, min: 0, max: 100 },
+  { mode: 'DISP_HAIL_SIZE',     scaleId: 'hailSize',     label: 'Frozen Precipitation', unit: 'model', channel: 0, min: 0, max: 100 },
+  { mode: 'DISP_DROPLET_SIZE',  scaleId: 'dropletSize',  label: 'Precipitation Intensity', unit: 'model', channel: 1, min: 0, max: 100 },
 ];
 
 function isDropletSizeDisplayMode(mode)
@@ -12935,8 +12930,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       guiControls[key] = guiControls_default[key];
   if (guiControls.pressurePhysicsMode !== 'Classic' && guiControls.pressurePhysicsMode !== 'Anelastic')
     guiControls.pressurePhysicsMode = guiControls_default.pressurePhysicsMode;
-  if (guiControls.precipitationModel !== 'fluid' && guiControls.precipitationModel !== 'droplets')
-    guiControls.precipitationModel = guiControls_default.precipitationModel;
   if (guiControls.useHydrostaticCapePressure === undefined)
     guiControls.useHydrostaticCapePressure = guiControls_default.useHydrostaticCapePressure;
   if (guiControls.recordIntervalSimSec === undefined)
@@ -13211,8 +13204,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'meltingHeat'), guiControls.meltingHeat);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
     gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
-    gl.uniform1i(gl.getUniformLocation(advectionProgram, 'useFluidPrecipitation'),
-      guiControls.precipitationModel !== 'droplets' ? 1 : 0);
     gl.useProgram(boundaryProgram);
     gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'meltingHeat'), guiControls.meltingHeat);
     gl.useProgram(advectionProgram);
@@ -13240,8 +13231,19 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'freezingRate'), guiControls.freezingRate);
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingRate'), guiControls.meltingRate);
     gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
-    uploadPrecipitationFluidSettings();
-    gl.useProgram(precipitationProgram);
+    // Lightning spawn uniforms: also uploaded each precip frame (ulocs may not exist yet here).
+    gl.uniform1i(gl.getUniformLocation(precipitationProgram, 'lightningEnabled'),
+      guiControls.enableLightning !== false ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningChanceMult'),
+      getPrecipLightningChanceMult());
+    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningMinItersSinceLast'),
+      getPrecipLightningMinIters());
+    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningCgWeight'),
+      Math.max(guiControls.cloudToGroundFrequency || 0, 0));
+    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningSpiderWeight'),
+      Math.max(guiControls.spiderLightningFrequency || 0, 0));
+    gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'lightningIcWeight'),
+      Math.max(guiControls.intracloudFrequency || 0, 0));
     gl.useProgram(postProcessingProgram);
     if (postProc_exposure_loc !== null) {
       gl.uniform1f(postProc_exposure_loc, guiControls.exposure);
@@ -13251,30 +13253,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(postProc_bloomStrength_loc, guiControls.bloomStrength ?? 1.0);
     }
     setChargeGenerationUniforms();
-  }
-
-  function uploadPrecipitationFluidSettings()
-  {
-    gl.useProgram(precipitationFluidProgram);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'spawnChanceMult'), guiControls.spawnChance);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'aboveZeroThreshold'), guiControls.aboveZeroThreshold);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'subZeroThreshold'), guiControls.subZeroThreshold);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'snowDensity'), guiControls.snowDensity);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'fallSpeed'), guiControls.fallSpeed);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'simulationHeight'), sim_height);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'stepScale'), guiControls.reducedPrecipitation ? 2.0 : 1.0);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'growthRate0C'), guiControls.growthRate0C);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'growthRate_30C'), guiControls.growthRate_30C);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'freezingRate'), guiControls.freezingRate);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'meltingRate'), guiControls.meltingRate);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'evapRate'), guiControls.evapRate);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'evapHeat'), guiControls.evapHeat);
-    gl.uniform1f(gl.getUniformLocation(precipitationFluidProgram, 'meltingHeat'), guiControls.meltingHeat);
-    gl.useProgram(advectionProgram);
-    gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
-    gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
-    gl.uniform1i(gl.getUniformLocation(advectionProgram, 'useFluidPrecipitation'),
-      guiControls.precipitationModel !== 'droplets' ? 1 : 0);
   }
 
   function updateMenuStyle()
@@ -13363,6 +13341,7 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       if (guiControls[key] === undefined)
         guiControls[key] = guiControls_default[key];
     }
+
     // Cold-start / reset only: apply Lightning V2 Enhanced Realistic.
     // When loading a save, keep serialized lightning (+ shared keys like performanceAutoScaling).
     const loadingFromSave = guiSettingsLoadPreserve
@@ -13883,7 +13862,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapHeat'), guiControls.evapHeat);
         gl.useProgram(boundaryProgram);
         gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'evapHeat'), guiControls.evapHeat);
-        uploadPrecipitationFluidSettings();
       })
       .name('Evaporation Heat');
     water_folder.add(guiControls, 'meltingHeat', 0.0, 5.0, 0.1)
@@ -13893,7 +13871,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(boundaryProgram, 'meltingHeat'), guiControls.meltingHeat);
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingHeat'), guiControls.meltingHeat);
-        uploadPrecipitationFluidSettings();
       })
       .name('Melting Heat');
     water_folder.add(guiControls, 'condensationRate', 0.00001, 0.020, 0.001)
@@ -13950,37 +13927,19 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
 
     var precipitation_folder = datGui.addFolder('Precipitation');
 
-    precipitation_folder.add(guiControls, 'precipitationModel', {
-      'Fluid Simulation': 'fluid',
-      'Original Droplet Particles': 'droplets',
-    })
-      .onChange(function() {
-        if (guiControls.precipitationModel === 'droplets')
-          guiControls.showDrops = true;
-        resetPrecipitationPhaseHistory();
-        guiControls.inactiveDroplets = NUM_DROPLETS;
-        inactiveDropletSampleIter = iterNum - 60;
-        cancelAsyncReadPixels(inactiveDropletReader);
-        uploadPrecipitationFluidSettings();
-      })
-      .name('Precipitation Model')
-      .listen();
-
     precipitation_folder.add(guiControls, 'aboveZeroThreshold', 0.1, 2.0, 0.001)
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'aboveZeroThreshold'), guiControls.aboveZeroThreshold);
-        uploadPrecipitationFluidSettings();
       })
-      .name('Cloud Water Threshold >0°C');
+      .name('Precipitation Threshold +°C');
 
     precipitation_folder.add(guiControls, 'subZeroThreshold', 0.0, 1.0, 0.001)
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'subZeroThreshold'), guiControls.subZeroThreshold);
-        uploadPrecipitationFluidSettings();
       })
-      .name('Cloud Water Threshold <0°C');
+      .name('Precipitation Threshold -°C');
 
     precipitation_folder.add(guiControls, 'rainfallAmountMult', 0.0, 5.0, 0.05)
       .onChange(uploadLandRateUniforms)
@@ -13990,7 +13949,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'spawnChanceMult'), guiControls.spawnChance);
-        uploadPrecipitationFluidSettings();
       })
       .name('Spawn Rate')
       .listen();
@@ -13999,7 +13957,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'snowDensity'), guiControls.snowDensity);
-        uploadPrecipitationFluidSettings();
+        gl.useProgram(advectionProgram);
+        gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationSnowDensity'), guiControls.snowDensity);
       })
       .name('Snow Density');
 
@@ -14007,7 +13966,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'fallSpeed'), guiControls.fallSpeed);
-        uploadPrecipitationFluidSettings();
+        gl.useProgram(advectionProgram);
+        gl.uniform1f(gl.getUniformLocation(advectionProgram, 'precipitationFallSpeed'), guiControls.fallSpeed);
       })
       .name('Fall Speed');
 
@@ -14015,7 +13975,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'growthRate0C'), guiControls.growthRate0C);
-        uploadPrecipitationFluidSettings();
       })
       .name('Growth Rate 0°C');
 
@@ -14023,7 +13982,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'growthRate_30C'), guiControls.growthRate_30C);
-        uploadPrecipitationFluidSettings();
       })
       .name('Growth Rate -30°C');
 
@@ -14032,7 +13990,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'freezingRate'), guiControls.freezingRate);
-        uploadPrecipitationFluidSettings();
       })
       .name('Freezing Rate');
 
@@ -14041,7 +13998,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'meltingRate'), guiControls.meltingRate);
-        uploadPrecipitationFluidSettings();
       })
       .name('Melting Rate');
 
@@ -14049,7 +14005,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
       .onChange(function() {
         gl.useProgram(precipitationProgram);
         gl.uniform1f(gl.getUniformLocation(precipitationProgram, 'evapRate'), guiControls.evapRate);
-        uploadPrecipitationFluidSettings();
       })
       .name('Evaporation Rate');
 
@@ -14109,8 +14064,8 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         'Air Quality' : 'DISP_AIRQUALITY',
         'Temperature Change' : 'DISP_TEMPERATURE_CHANGE',
         'Charge' : 'DISP_CHARGE',
-        'Hail Size' : 'DISP_HAIL_SIZE',
-        'Droplet Size' : 'DISP_DROPLET_SIZE',
+        'Frozen Precipitation' : 'DISP_HAIL_SIZE',
+        'Precipitation Intensity' : 'DISP_DROPLET_SIZE',
         'Radar Imagery' : 'DISP_RADAR',
         'Composite Radar' : 'DISP_RADAR_COMPOSITE',
         'World Radar' : 'DISP_RADAR_WORLD',
@@ -14231,9 +14186,6 @@ async function mainScript(initialBaseTex, initialWaterTex, initialWallTex, initi
         gl.uniform1f(gl.getUniformLocation(realisticDisplayProgram, 'greenHueHue'), guiControls.greenHueHue);
       })
       .name('Core Glow Hue Shift');
-    displayAppearance.add(guiControls, 'showDrops')
-      .name('Show Legacy Droplets')
-      .listen();
     displayAppearance.add(guiControls, 'enableRainbows').name('Rainbows').listen();
     displayAppearance.add(guiControls, 'smoothClouds').name('Smooth Clouds').listen();
     displayAppearance.add(guiControls, 'floodWaterOpacity', 0.0, 1.0, 0.01)
@@ -21540,102 +21492,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     return true;
   }
 
-  function runLegacyPrecipitationStep()
-  {
-    srcVAO = even ? precipitationVao_0 : precipitationVao_1;
-    destTF = even ? precipitationTF_1 : precipitationTF_0;
-    destVAO = even ? precipitationVao_1 : precipitationVao_0;
-    gl.useProgram(precipitationProgram);
-    gl.uniform1f(uloc_precip_iterNum, iterNum);
-    if (pollAsyncReadPixels(inactiveDropletReader, inactiveDropletScratch)) {
-      const inactiveCount = Math.max(inactiveDropletScratch[0], 0);
-      guiControls.inactiveDroplets = inactiveCount;
-    }
-    gl.uniform1f(uloc_precip_inactiveDroplets,
-      guiControls.inactiveDroplets > 0 ? guiControls.inactiveDroplets : NUM_DROPLETS);
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, baseTexture_1);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, waterTexture_1);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, lightningDataTexture);
-    gl.bindVertexArray(srcVAO);
-    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, destTF);
-    gl.clearBufferfv(gl.COLOR, 2, precipitationFeedbackClearValue);
-    gl.beginTransformFeedback(gl.POINTS);
-    gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1 ]);
-    gl.drawArrays(gl.POINTS, 0, NUM_DROPLETS);
-    gl.endTransformFeedback();
-
-    if (Math.abs(iterNum - inactiveDropletSampleIter) >= 60
-        && !asyncPixelReaderBusy(inactiveDropletReader)) {
-      inactiveDropletSampleIter = iterNum;
-      gl.readBuffer(gl.COLOR_ATTACHMENT0);
-      beginAsyncReadPixels(inactiveDropletReader, 0, 0, 1, 1, gl.RGBA, gl.FLOAT,
-        inactiveDropletScratch.byteLength, null);
-    }
-
-    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-    gl.disable(gl.BLEND);
-    gl.bindVertexArray(fluidVao);
-    even = !even;
-    precipFeedbackReadyForRadar = true;
-    if (typeof cachedPrecipFeedbackTexture !== 'undefined' && cachedPrecipFeedbackTexture)
-      copyRadarPrecipCacheFromFeedback();
-  }
-
-  function runFluidPrecipitationStep()
-  {
-    gl.disable(gl.BLEND);
-    gl.useProgram(precipitationFluidProgram);
-    gl.uniform1i(uloc_precipFluid_baseTex, 0);
-    gl.uniform1i(uloc_precipFluid_waterTex, 1);
-    gl.uniform1i(uloc_precipFluid_wallTex, 2);
-    gl.uniform1i(uloc_precipFluid_previousSizePhaseTex, 3);
-    gl.uniform1i(uloc_precipFluid_phaseHistoryValid, precipitationPhaseHistoryValid ? 1 : 0);
-    gl.uniform2f(uloc_precipFluid_texelSize, texelSizeX, texelSizeY);
-    gl.uniform2f(uloc_precipFluid_resolution, sim_res_x, sim_res_y);
-    gl.uniform1f(uloc_precipFluid_simulationHeight, sim_height);
-    gl.uniform1f(uloc_precipFluid_dryLapse, dryLapse);
-    gl.uniform1f(uloc_precipFluid_spawnChance, guiControls.spawnChance);
-    gl.uniform1f(uloc_precipFluid_aboveZeroThreshold, guiControls.aboveZeroThreshold);
-    gl.uniform1f(uloc_precipFluid_subZeroThreshold, guiControls.subZeroThreshold);
-    gl.uniform1f(uloc_precipFluid_snowDensity, guiControls.snowDensity);
-    gl.uniform1f(uloc_precipFluid_fallSpeed, guiControls.fallSpeed);
-    gl.uniform1f(uloc_precipFluid_stepScale, guiControls.reducedPrecipitation ? 2.0 : 1.0);
-    gl.uniform1f(uloc_precipFluid_growthRate0C, guiControls.growthRate0C);
-    gl.uniform1f(uloc_precipFluid_growthRate30C, guiControls.growthRate_30C);
-    gl.uniform1f(uloc_precipFluid_freezingRate, guiControls.freezingRate);
-    gl.uniform1f(uloc_precipFluid_meltingRate, guiControls.meltingRate);
-    gl.uniform1f(uloc_precipFluid_evapRate, guiControls.evapRate);
-    gl.uniform1f(uloc_precipFluid_evapHeat, guiControls.evapHeat);
-    gl.uniform1f(uloc_precipFluid_meltingHeat, guiControls.meltingHeat);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, baseTexture_1);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, waterTexture_1);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, wallTexture_1);
-    gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, precipitationPhaseHistoryTexture);
-    gl.bindVertexArray(fluidVao);
-    gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    const previousReadBuffer = gl.getParameter(gl.READ_BUFFER);
-    gl.readBuffer(gl.COLOR_ATTACHMENT2);
-    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, sim_res_x, sim_res_y);
-    gl.readBuffer(previousReadBuffer);
-    precipitationPhaseHistoryValid = true;
-
-    precipFeedbackReadyForRadar = true;
-    if (typeof cachedPrecipFeedbackTexture !== 'undefined' && cachedPrecipFeedbackTexture)
-      copyRadarPrecipCacheFromFeedback();
-  }
-
   function shouldRunCapeThisIteration(iterIndex)
   {
     if (guiControls.skipCAPECalculation)
@@ -22751,8 +22607,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const chargeTexture_0 = gl.createTexture();
   const chargeTexture_1 = gl.createTexture();
   const dropletSizeTexture = gl.createTexture();
-  const precipitationPhaseHistoryTexture = gl.createTexture();
-  let precipitationPhaseHistoryValid = false;
   const vortForceTexture = gl.createTexture();
 
   const lightTexture_0 = gl.createTexture();
@@ -22858,7 +22712,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   lightFrameBuff_0 = gl.createFramebuffer();
   const lightFrameBuff_1 = gl.createFramebuffer();
   const precipitationFeedbackFrameBuff = gl.createFramebuffer();
-  const precipitationFeedbackClearValue = new Float32Array(4);
   const lightningDataFrameBuff = gl.createFramebuffer();
   const radarFrameBuff = gl.createFramebuffer();
   window.frameBuff_1 = frameBuff_1;
@@ -22878,21 +22731,9 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       throw new Error('WebGL context lost while allocating ' + sim_res_x + '×' + sim_res_y + ' textures.');
   }
 
-  function resetPrecipitationPhaseHistory()
-  {
-    gl.bindTexture(gl.TEXTURE_2D, precipitationPhaseHistoryTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, sim_res_x, sim_res_y, 0, gl.RGBA, gl.FLOAT,
-                  null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    precipitationPhaseHistoryValid = false;
-  }
-
   // Set up Textures
   async function setupTextures()
   {
-    resetPrecipitationPhaseHistory();
-
     gl.bindTexture(gl.TEXTURE_2D, baseTexture_0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, sim_res_x, sim_res_y, 0, gl.RGBA, gl.FLOAT, initialBaseTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -23045,8 +22886,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, sim_res_x, sim_res_y, 0, gl.RED, gl.FLOAT, zeroSmoke);
     });
 
-    resetPrecipitationPhaseHistory();
-
     const zeroF32 = new Float32Array(4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, chargeFrameBuff_0);
     gl.clearBufferfv(gl.COLOR, 0, zeroF32);
@@ -23054,10 +22893,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     gl.clearBufferfv(gl.COLOR, 0, zeroF32);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, precipitationFeedbackFrameBuff);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
-      gl.clearBufferfv(gl.COLOR, 0, zeroF32);
-      gl.clearBufferfv(gl.COLOR, 2, zeroF32);
-    }
+    gl.clearBufferfv(gl.COLOR, 0, zeroF32);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     initRainDrops();
@@ -23157,13 +22993,11 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, chargeTexture_1, 0);
 
   gl.bindTexture(gl.TEXTURE_2D, dropletSizeTexture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, sim_res_x, sim_res_y, 0, gl.RGBA, gl.FLOAT,
-                new Float32Array(sim_res_x * sim_res_y * 4));
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, sim_res_x, sim_res_y, 0, gl.RGBA, gl.FLOAT, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.bindFramebuffer(gl.FRAMEBUFFER, dropletSizeFrameBuff);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dropletSizeTexture, 0);
-  gl.drawBuffers([ gl.COLOR_ATTACHMENT0 ]);
 
   lightningCacheW = Math.max(1, Math.ceil(sim_res_x / LIGHTNING_CACHE_SCALE));
   lightningCacheH = Math.max(1, Math.ceil(sim_res_y / LIGHTNING_CACHE_SCALE));
@@ -23559,6 +23393,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       snowShaftTint : [ 0.75, 0.82, 0.95 ],
       cloudLightResponse : 1.0,
       cloudShadowStrength : 0.7,
+      shaftBacklight : 0.15,
       cloudDensityScale : 1.0,
       cloudOpacityMult : 1.0,
       rainOpacityMult : 1.35,
@@ -23626,6 +23461,7 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     u3('snowShaftTint', cr.snowShaftTint);
     u1('cloudLightResponse', cr.cloudLightResponse);
     u1('cloudShadowStrength', cr.cloudShadowStrength);
+    u1('shaftBacklight', cr.shaftBacklight);
     u1('cloudDensityScale', cr.cloudDensityScale);
     u1('cloudOpacityMult', cr.cloudOpacityMult);
     u1('rainOpacityMult', cr.rainOpacityMult);
@@ -23726,8 +23562,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     { id: 'radarQpe',          name: 'Radar QPE',          col:55, stops: 33, interpolate: false },
     { id: 'radarVil',          name: 'Radar VIL',          col:56, stops: 33, interpolate: false },
     { id: 'radarAccum',        name: 'Radar Accumulation', col:57, stops: 33, interpolate: false },
-    { id: 'hailSize',          name: 'Hail Size',            col:58, stops: 33, interpolate: true },
-    { id: 'dropletSize',       name: 'Droplet Size',         col:59, stops: 33, interpolate: true },
+    { id: 'hailSize',          name: 'Frozen Precipitation', col:58, stops: 33, interpolate: true },
+    { id: 'dropletSize',       name: 'Precipitation Intensity', col:59, stops: 33, interpolate: true },
     { id: 'thetae',            name: 'Equivalent Potential Temp', col:63, stops: 33, interpolate: true },
     { id: 'coldPool',          name: 'Cold Pool',          col:64, stops: 33, interpolate: false },
     { id: 'dewpoint',          name: 'Dewpoint',           col:65, stops: 33, interpolate: true },
@@ -24665,8 +24501,8 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
           <button class="cse-offset-btn" id="cse-view-temp">Temperature</button>
           <button class="cse-offset-btn" id="cse-view-cape">CAPE</button>
           <button class="cse-offset-btn" id="cse-view-lt-hotspots">Lt Hotspots</button>
-          <button class="cse-offset-btn" id="cse-view-hail-size">Hail Size</button>
-          <button class="cse-offset-btn" id="cse-view-droplet-size">Droplet Size</button>
+          <button class="cse-offset-btn" id="cse-view-hail-size">Frozen Precipitation</button>
+          <button class="cse-offset-btn" id="cse-view-droplet-size">Precipitation Intensity</button>
         </div>
         <div class="cse-stops" id="cse-stops"></div>
         <div class="cse-divider"></div>
@@ -26007,7 +25843,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   gl.uniform1i(gl.getUniformLocation(advectionProgram, 'waterTex'), 1);
   gl.uniform1i(gl.getUniformLocation(advectionProgram, 'wallTex'), 2);
   gl.uniform1i(gl.getUniformLocation(advectionProgram, 'smokeTex'), 3);
-  gl.uniform1i(gl.getUniformLocation(advectionProgram, 'dropletSizeTex'), 4);
   gl.uniform2f(gl.getUniformLocation(advectionProgram, 'texelSize'), texelSizeX, texelSizeY);
   gl.uniform2f(gl.getUniformLocation(advectionProgram, 'resolution'), sim_res_x, sim_res_y);
   // gl.uniform1fv(
@@ -27077,14 +26912,21 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   // per-frame precipitation
   const uloc_precip_iterNum            = gl.getUniformLocation(precipitationProgram,     'iterNum');
   const uloc_precip_inactiveDroplets   = gl.getUniformLocation(precipitationProgram,     'inactiveDroplets');
+  const uloc_precip_enableLegacyParticleLightning = gl.getUniformLocation(precipitationProgram, 'enableLegacyParticleLightning');
+  const uloc_precip_lightningEnabled   = gl.getUniformLocation(precipitationProgram,     'lightningEnabled');
+  const uloc_precip_lightningChanceMult = gl.getUniformLocation(precipitationProgram,    'lightningChanceMult');
+  const uloc_precip_lightningCgWeight  = gl.getUniformLocation(precipitationProgram,     'lightningCgWeight');
+  const uloc_precip_lightningSpiderWeight = gl.getUniformLocation(precipitationProgram,  'lightningSpiderWeight');
+  const uloc_precip_lightningIcWeight  = gl.getUniformLocation(precipitationProgram,     'lightningIcWeight');
+  const uloc_precip_lightningMinIters  = gl.getUniformLocation(precipitationProgram,     'lightningMinItersSinceLast');
+  const uloc_precip_userInputValues    = gl.getUniformLocation(precipitationProgram,     'userInputValues');
+  const uloc_precip_userInputType      = gl.getUniformLocation(precipitationProgram,     'userInputType');
+  const uloc_precip_wrapHorizontally   = gl.getUniformLocation(precipitationProgram,     'wrapHorizontally');
   const uloc_precipFluid_baseTex = gl.getUniformLocation(precipitationFluidProgram, 'baseTex');
   const uloc_precipFluid_waterTex = gl.getUniformLocation(precipitationFluidProgram, 'waterTex');
   const uloc_precipFluid_wallTex = gl.getUniformLocation(precipitationFluidProgram, 'wallTex');
-  const uloc_precipFluid_previousSizePhaseTex = gl.getUniformLocation(precipitationFluidProgram, 'previousSizePhaseTex');
-  const uloc_precipFluid_phaseHistoryValid = gl.getUniformLocation(precipitationFluidProgram, 'phaseHistoryValid');
   const uloc_precipFluid_texelSize = gl.getUniformLocation(precipitationFluidProgram, 'texelSize');
   const uloc_precipFluid_resolution = gl.getUniformLocation(precipitationFluidProgram, 'resolution');
-  const uloc_precipFluid_simulationHeight = gl.getUniformLocation(precipitationFluidProgram, 'simulationHeight');
   const uloc_precipFluid_dryLapse = gl.getUniformLocation(precipitationFluidProgram, 'dryLapse');
   const uloc_precipFluid_spawnChance = gl.getUniformLocation(precipitationFluidProgram, 'spawnChanceMult');
   const uloc_precipFluid_aboveZeroThreshold = gl.getUniformLocation(precipitationFluidProgram, 'aboveZeroThreshold');
@@ -27099,6 +26941,22 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
   const uloc_precipFluid_evapRate = gl.getUniformLocation(precipitationFluidProgram, 'evapRate');
   const uloc_precipFluid_evapHeat = gl.getUniformLocation(precipitationFluidProgram, 'evapHeat');
   const uloc_precipFluid_meltingHeat = gl.getUniformLocation(precipitationFluidProgram, 'meltingHeat');
+
+  function uploadPrecipLightningSpawnUniforms()
+  {
+    if (uloc_precip_lightningEnabled)
+      gl.uniform1i(uloc_precip_lightningEnabled, guiControls.enableLightning !== false ? 1 : 0);
+    if (uloc_precip_lightningChanceMult)
+      gl.uniform1f(uloc_precip_lightningChanceMult, getPrecipLightningChanceMult());
+    if (uloc_precip_lightningMinIters)
+      gl.uniform1f(uloc_precip_lightningMinIters, getPrecipLightningMinIters());
+    if (uloc_precip_lightningCgWeight)
+      gl.uniform1f(uloc_precip_lightningCgWeight, Math.max(guiControls.cloudToGroundFrequency || 0, 0));
+    if (uloc_precip_lightningSpiderWeight)
+      gl.uniform1f(uloc_precip_lightningSpiderWeight, Math.max(guiControls.spiderLightningFrequency || 0, 0));
+    if (uloc_precip_lightningIcWeight)
+      gl.uniform1f(uloc_precip_lightningIcWeight, Math.max(guiControls.intracloudFrequency || 0, 0));
+  }
 
   // bloom blur
   const uloc_bloom_bloomTexture        = gl.getUniformLocation(bloomBlurProgram, 'bloomTexture');
@@ -30719,8 +30577,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       gl.bindTexture(gl.TEXTURE_2D, wallTexture_0);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, smokeTexture_0);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, dropletSizeTexture);
       gl.bindFramebuffer(gl.FRAMEBUFFER, frameBuff_1);
       gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3 ]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -30802,8 +30658,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       gl.bindTexture(gl.TEXTURE_2D, wallTexture_1);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, smokeTexture_1);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, dropletSizeTexture);
       gl.bindFramebuffer(gl.FRAMEBUFFER, frameBuff_0);
       gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3 ]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -31652,8 +31506,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     gl.bindTexture(gl.TEXTURE_2D, wallTexture_0);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, smokeTexture_0);
-    gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, dropletSizeTexture);
     gl.bindFramebuffer(gl.FRAMEBUFFER, frameBuff_1);
     gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3 ]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -31700,8 +31552,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
     gl.bindTexture(gl.TEXTURE_2D, wallTexture_0);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, smokeTexture_0);
-    gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, dropletSizeTexture);
     gl.bindFramebuffer(gl.FRAMEBUFFER, frameBuff_1);
     gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3 ]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -32726,8 +32576,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
               gl.bindTexture(gl.TEXTURE_2D, wallTexture_0);
               gl.activeTexture(gl.TEXTURE3);
               gl.bindTexture(gl.TEXTURE_2D, smokeTexture_0);
-              gl.activeTexture(gl.TEXTURE4);
-              gl.bindTexture(gl.TEXTURE_2D, dropletSizeTexture);
               gl.bindFramebuffer(gl.FRAMEBUFFER, frameBuff_1);
               gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3 ]);
               gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -32833,16 +32681,44 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, precipitationFeedbackFrameBuff);
             gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
-            gl.clearBufferfv(gl.COLOR, 0, precipitationFeedbackClearValue);
-            gl.clearBufferfv(gl.COLOR, 1, precipitationFeedbackClearValue);
+            gl.clear(gl.COLOR_BUFFER_BIT);         // clear precipitation feedback
             precipFeedbackReadyForRadar = false;
 
             if (shouldRunPrecipitationThisIteration(i)) {
-              if (guiControls.precipitationModel === 'droplets') {
-                runLegacyPrecipitationStep();
-              } else {
-                runFluidPrecipitationStep();
-              }
+              gl.disable(gl.BLEND);
+              gl.useProgram(precipitationFluidProgram);
+              gl.uniform1i(uloc_precipFluid_baseTex, 0);
+              gl.uniform1i(uloc_precipFluid_waterTex, 1);
+              gl.uniform1i(uloc_precipFluid_wallTex, 2);
+              gl.uniform2f(uloc_precipFluid_texelSize, texelSizeX, texelSizeY);
+              gl.uniform2f(uloc_precipFluid_resolution, sim_res_x, sim_res_y);
+              gl.uniform1f(uloc_precipFluid_dryLapse, dryLapse);
+              gl.uniform1f(uloc_precipFluid_spawnChance, guiControls.spawnChance);
+              gl.uniform1f(uloc_precipFluid_aboveZeroThreshold, guiControls.aboveZeroThreshold);
+              gl.uniform1f(uloc_precipFluid_subZeroThreshold, guiControls.subZeroThreshold);
+              gl.uniform1f(uloc_precipFluid_snowDensity, guiControls.snowDensity);
+              gl.uniform1f(uloc_precipFluid_fallSpeed, guiControls.fallSpeed);
+              gl.uniform1f(uloc_precipFluid_stepScale, guiControls.reducedPrecipitation ? 2.0 : 1.0);
+              gl.uniform1f(uloc_precipFluid_growthRate0C, guiControls.growthRate0C);
+              gl.uniform1f(uloc_precipFluid_growthRate30C, guiControls.growthRate_30C);
+              gl.uniform1f(uloc_precipFluid_freezingRate, guiControls.freezingRate);
+              gl.uniform1f(uloc_precipFluid_meltingRate, guiControls.meltingRate);
+              gl.uniform1f(uloc_precipFluid_evapRate, guiControls.evapRate);
+              gl.uniform1f(uloc_precipFluid_evapHeat, guiControls.evapHeat);
+              gl.uniform1f(uloc_precipFluid_meltingHeat, guiControls.meltingHeat);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, baseTexture_1);
+              gl.activeTexture(gl.TEXTURE1);
+              gl.bindTexture(gl.TEXTURE_2D, waterTexture_1);
+              gl.activeTexture(gl.TEXTURE2);
+              gl.bindTexture(gl.TEXTURE_2D, wallTexture_1);
+              gl.bindVertexArray(fluidVao);
+              gl.drawBuffers([ gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2 ]);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+              precipFeedbackReadyForRadar = true;
+              if (typeof cachedPrecipFeedbackTexture !== 'undefined' && cachedPrecipFeedbackTexture)
+                copyRadarPrecipCacheFromFeedback();
             }
 
             if (displayWeatherStations && iterNum % (guiControls.reducedWeatherStationUpdates ? 416 : 208) == 0) { // ~every 60 in game seconds:  0.00008 *3600 * 208 = 59.9, reduced = every 120 seconds
@@ -33336,18 +33212,6 @@ function drawSkewWindBarb(ctx, stemX, y, uMs, vMs)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); // draw to canvas
 
       gl.bindVertexArray(fluidVao);
-
-      if (guiControls.showDrops && guiControls.precipitationModel === 'droplets') {
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.useProgram(precipDisplayProgram);
-        gl.uniform2f(uloc_precipDisp_aspectRatios, sim_aspect, canvas_aspect);
-        gl.uniform3f(uloc_precipDisp_view, cam.curXpos, cam.curYpos, cam.curZoom);
-        gl.bindVertexArray(destVAO);
-        gl.drawArrays(gl.POINTS, 0, NUM_DROPLETS);
-        gl.bindVertexArray(fluidVao);
-        gl.disable(gl.BLEND);
-      }
 
       // Radar overlay on realistic view
       if (shouldDrawRadarOverlayThisFrame()) {

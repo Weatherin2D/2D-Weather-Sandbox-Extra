@@ -96,42 +96,6 @@ precision highp isampler2D;
 #define RAIN_FREQ 3          // rain-occurrence frequency (0–1) stored negated in the land cell directly below the surface (reuses SNOW channel)
 #define SALINITY 1           // salinity ppt on water & ice surface only (reuses CLOUD channel)
 
-float precipitationParticleDiameterMm(float precipitation, float liquidFraction)
-{
-  if (precipitation <= 0.0)
-    return 0.0;
-  float particleNumberDensity = mix(250.0, 1200.0, liquidFraction);
-  float particleAspect = mix(1.12, 1.38, liquidFraction);
-  return clamp(16.0 * pow(precipitation / particleNumberDensity, 1.0 / 3.0)
-    * particleAspect, 0.0, 100.0);
-}
-
-float rainTerminalVelocityMs(float diameterMm)
-{
-  float diameter = max(diameterMm, 0.0);
-  float smallDropVelocity = 0.25 * pow(diameter / 0.1, 2.0);
-  float rainFitVelocity = clamp(9.65 - 10.3 * exp(-0.6 * diameter), 0.0, 9.65);
-  return mix(smallDropVelocity, rainFitVelocity, smoothstep(0.1, 0.2, diameter));
-}
-
-float hailTerminalVelocityMs(float diameterMm)
-{
-  return clamp(8.5 * pow(max(diameterMm, 0.0) / 10.0, 0.8), 2.0, 35.0);
-}
-
-float precipitationTerminalVelocityScale(float diameterMm, float snowFraction,
-                                         float snowDensity, float hailDiameterMm,
-                                         float hailFraction)
-{
-  float rainVelocity = rainTerminalVelocityMs(diameterMm);
-  float snowVelocity = rainVelocity * clamp(snowDensity, 0.05, 1.0);
-  float phaseVelocity = mix(rainVelocity, snowVelocity, clamp(snowFraction, 0.0, 1.0));
-  float terminalVelocity = mix(phaseVelocity, hailTerminalVelocityMs(hailDiameterMm),
-                               clamp(hailFraction, 0.0, 1.0));
-  // Keep the existing fallSpeed control calibrated to a 2 mm reference drop.
-  return terminalVelocity / max(rainTerminalVelocityMs(2.0), 0.1);
-}
-
 #define WATER_MARKER_LAND 1001.0
 #define WATER_MARKER_SALT 1002.0
 #define WATER_MARKER_FRESH 1003.0
@@ -350,8 +314,6 @@ float vegetationInfluence(int veg) { return grassBiomass(veg) * 0.38 + forestBio
 // Precipitation deposition
 #define RAIN_DEPOSITION 0
 #define SNOW_DEPOSITION 1
-#define PRECIPITATION_GAIN 0
-#define PRECIPITATION_EVAPORATION 1
 
 
 // Universal Functions
